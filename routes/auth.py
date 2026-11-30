@@ -1,12 +1,14 @@
 import hashlib
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
-from flask import Blueprint, render_template, redirect, url_for, flash, request, session, current_app
+from flask import Blueprint, render_template, redirect, url_for, flash, request, session, current_app, make_response
 from flask_login import login_user, logout_user, login_required, current_user
-from models import db, User, LoginAttempt, PasswordResetToken, revoke_all_access
+from models import db, User, LoginAttempt, PasswordResetToken, SiteSetting, revoke_all_access
 import households
+import mfa
 from links import external_url
 
 auth_bp = Blueprint("auth", __name__)
@@ -14,6 +16,8 @@ auth_bp = Blueprint("auth", __name__)
 _MAX_ATTEMPTS = 5
 _WINDOW = timedelta(minutes=5)
 _RESET_TOKEN_TTL = timedelta(hours=1)
+_MFA_PENDING_TTL = 5 * 60   # seconds between a correct password and the code
+_MFA_SETUP_TTL = 15 * 60    # seconds to scan the QR code and confirm it
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -122,6 +126,28 @@ def setup():
     return render_template("auth/setup.html")
 
 
+def admin_mfa_required() -> bool:
+    """Site setting "Require two-step sign-in for admins" (Admin -> Site settings)."""
+    row = SiteSetting.query.filter_by(key="require_admin_mfa").first()
+    return bool(row and row.value == "1")
+
+
+def needs_mfa_enrolment(user) -> bool:
+    """True for an admin without two-step sign-in while the site requires it: no admin pages until enrolled."""
+    return bool(user.is_admin and not user.mfa_enabled and admin_mfa_required())
+
+
+def _finish_login(user, next_page=None):
+    login_user(user)
+    session.permanent = True
+    if needs_mfa_enrolment(user):
+        flash("This site needs admins to use two-step sign-in. Set it up below to reach the admin pages.", "error")
+        return redirect(url_for("auth.profile", _anchor="mfa"))
+    if next_page and _is_safe_redirect(next_page):
+        return redirect(next_page)
+    return redirect(url_for("recipes.index"))
+
+
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
     if User.query.count() == 0:
@@ -136,17 +162,64 @@ def login():
 
         user = find_user(username)
         if user and user.check_password(password):
-            _clear_attempts(ip, username)
-            login_user(user)
-            session.permanent = True
             next_page = request.args.get("next")
-            if next_page and _is_safe_redirect(next_page):
-                return redirect(next_page)
-            return redirect(url_for("recipes.index"))
+            if not (next_page and _is_safe_redirect(next_page)):
+                next_page = None
+            if user.mfa_enabled:
+                # Not signed in yet: the code comes next. Failed tries still count, so the limiter
+                # isn't cleared until the second step succeeds.
+                session["mfa_pending"] = {"uid": user.id, "sv": user.session_version or 1,
+                                          "issued_at": int(time.time()), "next": next_page}
+                return redirect(url_for("auth.login_mfa"))
+            _clear_attempts(ip, username)
+            return _finish_login(user, next_page)
         _record_attempt(ip, username)
         flash("Invalid username or password.", "error")
         return redirect(url_for("auth.login"))
     return render_template("auth/login.html")
+
+
+def _pending_mfa_user():
+    """The user who got their password right in the last few minutes and still owes a code, or None."""
+    pending = session.get("mfa_pending")
+    if not isinstance(pending, dict):
+        return None
+    try:
+        if time.time() - int(pending.get("issued_at", 0)) > _MFA_PENDING_TTL:
+            return None
+        user = db.session.get(User, int(pending.get("uid")))
+    except (TypeError, ValueError):
+        return None
+    if user is None or not user.mfa_enabled or (user.session_version or 1) != pending.get("sv"):
+        return None
+    return user
+
+
+@auth_bp.route("/login/mfa", methods=["GET", "POST"])
+def login_mfa():
+    user = _pending_mfa_user()
+    if user is None:
+        session.pop("mfa_pending", None)
+        flash("Your sign-in timed out. Enter your password again.", "error")
+        return redirect(url_for("auth.login"))
+    if request.method == "POST":
+        ip = request.remote_addr or "unknown"
+        if _is_rate_limited(ip, user.username):
+            flash("Too many tries. Wait a few minutes, then try again.", "error")
+            return redirect(url_for("auth.login_mfa"))
+        code = request.form.get("code", "")
+        if mfa.check_second_factor(user, code):
+            next_page = session.pop("mfa_pending", {}).get("next")
+            _clear_attempts(ip, user.username)
+            if not mfa.looks_like_otp(code):
+                left = mfa.recovery_codes_left(user)
+                flash(f"You used a recovery code, so {left} {'is' if left == 1 else 'are'} left. "
+                      "Make new ones on your profile page before you run out.", "success")
+            return _finish_login(user, next_page)
+        _record_attempt(ip, user.username)
+        flash("That code didn't work. Enter the newest code from your authenticator app, or a recovery code.", "error")
+        return redirect(url_for("auth.login_mfa"))
+    return render_template("auth/login_mfa.html")
 
 
 @auth_bp.route("/logout")
@@ -201,7 +274,108 @@ def profile():
         if action.startswith("household_"):
             return _household_action(action)
 
-    return render_template("auth/profile.html", household=households.summary(current_user))
+        if action.startswith("mfa_"):
+            return _mfa_action(action)
+
+    return _render_profile()
+
+
+def _render_profile(**extra):
+    setup = _mfa_setup()
+    resp = make_response(render_template(
+        "auth/profile.html", household=households.summary(current_user),
+        mfa_setup_secret=setup["secret"] if setup else None,
+        mfa_setup_uri=mfa.otpauth_uri(setup["secret"], current_user.username) if setup else None,
+        mfa_codes_left=mfa.recovery_codes_left(current_user) if current_user.mfa_enabled else 0,
+        **extra))
+    if setup or extra.get("recovery_codes"):
+        resp.headers["Cache-Control"] = "no-store"  # a secret or recovery codes are on the page
+    return resp
+
+
+def _mfa_setup():
+    """The secret waiting to be confirmed on this browser (kept in the session until then), or None."""
+    setup = session.get("mfa_setup")
+    if not isinstance(setup, dict) or current_user.mfa_enabled:
+        return None
+    try:
+        if time.time() - int(setup.get("issued_at", 0)) > _MFA_SETUP_TTL or setup.get("uid") != current_user.id:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return setup if setup.get("secret") else None
+
+
+def _keep_signed_in(user):
+    """After revoke_all_access + commit: sign this browser back in with the new session version."""
+    login_user(user)
+    session.permanent = True
+
+
+def _mfa_action(action):
+    """Set up, confirm, cancel or turn off two-step sign-in, or make new recovery codes."""
+    user = current_user._get_current_object()
+    back = redirect(url_for("auth.profile", _anchor="mfa"))
+    ip = request.remote_addr or "unknown"
+
+    if action == "mfa_start":
+        if not user.mfa_enabled:
+            session["mfa_setup"] = {"uid": user.id, "secret": mfa.new_secret(), "issued_at": int(time.time())}
+        return back
+
+    if action == "mfa_cancel":
+        session.pop("mfa_setup", None)
+        flash("Two-step sign-in setup cancelled.", "success")
+        return back
+
+    if _is_rate_limited(ip, user.username):
+        flash("Too many tries. Wait a few minutes, then try again.", "error")
+        return back
+
+    if action == "mfa_confirm":
+        setup = _mfa_setup()
+        if setup is None:
+            session.pop("mfa_setup", None)
+            flash("That setup timed out. Start again to get a new QR code.", "error")
+            return back
+        step = mfa.verify_totp(setup["secret"], request.form.get("code", ""))
+        if step is None:
+            _record_attempt(ip, user.username)
+            flash("That code didn't match. Check your phone's clock is set automatically, then enter the newest code.", "error")
+            return back
+        codes = mfa.enable(user, setup["secret"], step)
+        revoke_all_access(user)  # sessions and app sign-ins from before can't skip the new step
+        db.session.commit()
+        session.pop("mfa_setup", None)
+        _keep_signed_in(user)
+        flash("Two-step sign-in is on. You've been signed out everywhere else.", "success")
+        return _render_profile(recovery_codes=codes)
+
+    if action not in ("mfa_disable", "mfa_codes") or not user.mfa_enabled:
+        return back
+    if not user.check_password(request.form.get("current_password", "")):
+        _record_attempt(ip, user.username)
+        flash("That isn't your current password. Try again.", "error")
+        return back
+    # Turning it off accepts a recovery code (a lost phone); new codes need the authenticator itself.
+    if not mfa.check_second_factor(user, request.form.get("code", ""), allow_recovery=action == "mfa_disable"):
+        _record_attempt(ip, user.username)
+        flash("That code didn't work. Enter the newest code from your authenticator app.", "error")
+        return back
+
+    if action == "mfa_disable":
+        mfa.disable(user)
+        revoke_all_access(user)
+        db.session.commit()
+        session.pop("mfa_setup", None)
+        _keep_signed_in(user)
+        flash("Two-step sign-in is off. You've been signed out everywhere else.", "success")
+        return back
+
+    codes = mfa.replace_recovery_codes(user)
+    db.session.commit()
+    flash("New recovery codes made. The old ones no longer work.", "success")
+    return _render_profile(recovery_codes=codes)
 
 
 _HOUSEHOLD_DONE = {

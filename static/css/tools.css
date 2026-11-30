@@ -267,6 +267,12 @@
 /* Profile: household */
 .household-code { font-family: ui-monospace, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
 .household-members { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+/* Two-step sign-in (profile) */
+.mfa-qr { width: 200px; max-width: 100%; aspect-ratio: 1; padding: 10px; background: #fff; border-radius: var(--radius); border: 1px solid var(--border-light); margin: 0 0 1rem; }
+.mfa-qr svg { display: block; width: 100%; height: 100%; }
+.mfa-secret, .mfa-code-input, .recovery-codes { font-family: ui-monospace, Menlo, monospace; letter-spacing: 0.06em; }
+.mfa-uri { word-break: break-all; font-size: var(--fs-xs); }
+.recovery-codes { width: 100%; resize: none; line-height: 1.6; }
 .household-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* Cook history: a timeline of cooks, each with an optional photo and note */

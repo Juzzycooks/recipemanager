@@ -40,6 +40,15 @@
         </fieldset>
 
         <fieldset class="settings-group">
+            <legend>Security</legend>
+            <label class="check-row">
+                <input type="checkbox" name="require_admin_mfa" value="1"{% if require_admin_mfa %} checked{% endif %}>
+                Require two-step sign-in for admins
+            </label>
+            <div class="form-hint">Admins without it are sent to their profile to set it up and can't open admin pages until they do. Recommended if this site is reachable from the internet. Turn it on for your own account first.</div>
+        </fieldset>
+
+        <fieldset class="settings-group">
             <legend>Shopping</legend>
             <div class="form-group">
                 <label for="store_name">Store name</label>

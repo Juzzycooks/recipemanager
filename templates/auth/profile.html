@@ -47,6 +47,100 @@
     </form>
 </div>
 
+<div class="card" id="mfa">
+    <h3 class="card-title card-title-gap">Two-step sign-in</h3>
+    {% if recovery_codes %}
+    <p class="muted import-lead">
+        <strong>Save these recovery codes now.</strong> Each one signs you in once if you lose your phone.
+        They won't be shown again.
+    </p>
+    <div class="form-group">
+        <label for="recovery-codes">Recovery codes</label>
+        <textarea id="recovery-codes" class="recovery-codes" rows="{{ recovery_codes|length }}" readonly>{{ recovery_codes|join('\n') }}</textarea>
+        <div class="share-row">
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="recovery-codes">Copy codes</button>
+        </div>
+        <div class="form-hint">Keep them in a password manager or print them. Don't keep them on the same phone as your authenticator app.</div>
+    </div>
+    {% endif %}
+    {% if current_user.mfa_enabled %}
+    <p class="muted import-lead">
+        <span class="badge badge-accent">On</span>
+        Signing in asks for a code from your authenticator app after your password.
+        {{ mfa_codes_left }} recovery code{{ '' if mfa_codes_left == 1 else 's' }} left.
+    </p>
+    <details class="import-original">
+        <summary>Make new recovery codes</summary>
+        <form method="POST">
+            <input type="hidden" name="action" value="mfa_codes">
+            <div class="form-group">
+                <label for="codes-password">Current password</label>
+                <input type="password" id="codes-password" name="current_password" required autocomplete="current-password">
+            </div>
+            <div class="form-group">
+                <label for="codes-code">Code from your authenticator app</label>
+                <input type="text" id="codes-code" name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="10" class="mfa-code-input">
+                <div class="form-hint">Your old recovery codes stop working.</div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-secondary btn-sm">Make new codes</button>
+            </div>
+        </form>
+    </details>
+    <details class="import-original">
+        <summary>Turn off two-step sign-in</summary>
+        <form method="POST">
+            <input type="hidden" name="action" value="mfa_disable">
+            <div class="form-group">
+                <label for="off-password">Current password</label>
+                <input type="password" id="off-password" name="current_password" required autocomplete="current-password">
+            </div>
+            <div class="form-group">
+                <label for="off-code">Code from your authenticator app, or a recovery code</label>
+                <input type="text" id="off-code" name="code" required autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" class="mfa-code-input">
+                <div class="form-hint">This signs you out on every other device and browser.</div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-danger btn-sm">Turn off</button>
+            </div>
+        </form>
+    </details>
+    {% elif mfa_setup_secret %}
+    <p class="muted import-lead">Scan this with an authenticator app (1Password, Google Authenticator, Authy and the like), then enter the 6-digit code it shows.</p>
+    <div class="mfa-qr" data-otpauth="{{ mfa_setup_uri }}" data-label="QR code for {{ app_name() }} two-step sign-in"></div>
+    <div class="form-group">
+        <label for="mfa-secret">Can't scan it? Enter this key</label>
+        <div class="share-row">
+            <input type="text" id="mfa-secret" value="{{ mfa_setup_secret }}" readonly class="mfa-secret">
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="mfa-secret">Copy key</button>
+        </div>
+        <div class="form-hint mfa-uri">Setup link: {{ mfa_setup_uri }}</div>
+    </div>
+    <form method="POST">
+        <input type="hidden" name="action" value="mfa_confirm">
+        <div class="form-group">
+            <label for="mfa-code">Code from the app</label>
+            <input type="text" id="mfa-code" name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="10" class="mfa-code-input">
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Turn on</button>
+        </div>
+    </form>
+    <form method="POST">
+        <input type="hidden" name="action" value="mfa_cancel">
+        <button type="submit" class="btn btn-secondary btn-sm">Cancel</button>
+    </form>
+    {% else %}
+    <p class="muted import-lead">Ask for a code from an authenticator app each time you sign in, so a stolen password isn't enough on its own.</p>
+    <form method="POST">
+        <input type="hidden" name="action" value="mfa_start">
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Set up two-step sign-in</button>
+        </div>
+    </form>
+    {% endif %}
+</div>
+
 <div class="card" id="household">
     <h3 class="card-title card-title-gap">Household</h3>
     {% if household %}
@@ -118,4 +212,8 @@ document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
     });
 });
 </script>
+{% if mfa_setup_secret %}
+<script src="{{ url_for('static', filename='js/qrcode.js', v=asset_v) }}"></script>
+<script src="{{ url_for('static', filename='js/mfa-qr.js', v=asset_v) }}"></script>
+{% endif %}
 {% endblock %}

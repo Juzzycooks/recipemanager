@@ -159,6 +159,7 @@ Nothing leaves your machine except what you choose to share: public links for a 
 - SMTP email for welcome, password reset and sending recipes
 - Custom site name, logo and shopping store link
 - Backups: JSON or ZIP export, database download, import
+- Two-step sign-in (authenticator app codes and recovery codes), on the web and in the iPhone app
 - CSRF protection, login rate limiting, scrypt hashing
 - Content-Security-Policy and security headers
 - Uploads are re-encoded (metadata stripped) and size-capped
@@ -232,6 +233,15 @@ docker network connect proxynet <npm-container>   # or add the network to NPM's 
 Then put Spoonmate on the same network instead of publishing `8114` (see [`docker-compose.yml`](docker-compose.yml)), and forward the NPM proxy host to `http://recipemanager:5000` (the container name). Find the subnet for `TRUSTED_PROXY_IPS` with `docker network inspect proxynet`.
 
 `TRUSTED_PROXY=1` still works but is deprecated: it trusts forwarded headers from any client, so anyone who can reach the port directly can pick their own IP.
+
+### Two-step sign-in
+
+Each person can turn on two-step sign-in under **My Profile → Two-step sign-in**: scan the QR code with an authenticator app (1Password, Google Authenticator, Authy and the like), enter a code to confirm, and save the 10 recovery codes it shows once. After that, signing in on the web or in the iPhone app asks for a code after the password. Each code and recovery code works once.
+
+- Turning it on, turning it off, or changing or resetting a password signs that account out of every other browser and device.
+- Turning it off or making new recovery codes needs the password and a current code. A password reset by email never turns it off.
+- Lost phone and no recovery codes: an admin can reset it from **Admin → (user) → Edit**. That needs the admin's own code (or password, if the admin doesn't use two-step sign-in), and is logged.
+- **Admin → Site settings → Require two-step sign-in for admins** sends any admin without it to their profile to set it up, and keeps them out of the admin pages (and admin API) until they do. It's off by default; **turn it on if the site is reachable from the internet**, after setting it up on your own account.
 
 ---
 
@@ -345,6 +355,7 @@ Tag every push with the commit hash so a rollback is one `docker pull`.
 ```
 app.py            app factory, security headers, template helpers
 models.py         SQLAlchemy models
+mfa.py            two-step sign-in (TOTP, recovery codes)
 routes/           one blueprint per area (recipes, collections, mealplan, shopping, admin, auth, extras) and api_v1.py
 scraper.py        link import (JSON-LD, microdata, common recipe plugins, Instagram/TikTok)
 recipe_text.py    parses loose text (captions, PDFs, OCR) into a recipe

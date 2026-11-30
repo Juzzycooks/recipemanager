@@ -5,7 +5,8 @@ from flask_login import login_required, current_user, login_user
 from models import db, User, Category, Recipe, Calculator, SiteSetting, revoke_all_access
 from links import clean_http_url, clean_image_ref
 from mailer import send_welcome_email
-from routes.auth import find_user
+from routes.auth import find_user, needs_mfa_enrolment
+import mfa
 from mealie_import import (
     mealie_auth, mealie_get_recipes, mealie_get_recipe_detail, parse_mealie_recipe,
     download_mealie_image,
@@ -22,6 +23,9 @@ def admin_required(f):
         if not current_user.is_admin:
             flash("That page is for admins only. Ask an admin if you need something changed.", "error")
             return redirect(url_for("recipes.index"))
+        if needs_mfa_enrolment(current_user):
+            flash("This site needs admins to use two-step sign-in. Set it up below to reach the admin pages.", "error")
+            return redirect(url_for("auth.profile", _anchor="mfa"))
         return f(*args, **kwargs)
     return decorated
 
@@ -165,6 +169,47 @@ def delete_user(user_id):
     db.session.delete(user)
     db.session.commit()
     flash(f"User '{username}' deleted.", "success")
+    return redirect(url_for("admin.dashboard"))
+
+
+@admin_bp.route("/users/<int:user_id>/reset-mfa", methods=["POST"])
+@admin_required
+def reset_user_mfa(user_id):
+    """Turn off someone's two-step sign-in (a lost phone and no recovery codes). Needs the admin's own
+    authenticator code, or their password if they don't use two-step sign-in themselves."""
+    from flask import current_app
+    from routes.auth import _is_rate_limited, _record_attempt
+    user = User.query.get_or_404(user_id)
+    back = redirect(url_for("admin.edit_user", user_id=user.id))
+    if user.id == current_user.id:
+        flash("Turn your own two-step sign-in off on your profile page.", "error")
+        return back
+    if not user.mfa_enabled:
+        flash(f"'{user.username}' doesn't use two-step sign-in.", "error")
+        return back
+    ip = request.remote_addr or "unknown"
+    if _is_rate_limited(ip, current_user.username):
+        flash("Too many tries. Wait a few minutes, then try again.", "error")
+        return back
+    admin = current_user._get_current_object()
+    confirm = request.form.get("confirm", "")
+    if admin.mfa_enabled:
+        ok = mfa.check_second_factor(admin, confirm, allow_recovery=False)
+        problem = "That code didn't work. Enter the newest code from your authenticator app."
+    else:
+        ok = admin.check_password(confirm)
+        problem = "That isn't your password. Try again."
+    if not ok:
+        _record_attempt(ip, current_user.username)
+        flash(problem, "error")
+        return back
+    mfa.disable(user)
+    revoke_all_access(user)
+    db.session.commit()
+    current_app.logger.warning("Admin %r reset two-step sign-in for user %r (id %s)",
+                               admin.username, user.username, user.id)
+    flash(f"Two-step sign-in reset for '{user.username}'. They've been signed out and can set it up again "
+          "from their profile.", "success")
     return redirect(url_for("admin.dashboard"))
 
 
@@ -368,6 +413,13 @@ def settings():
         site_name = request.form.get("site_name", "").strip()
         _set_setting("site_name", site_name)
         _set_setting("public_show_author", "1" if request.form.get("public_show_author") else "0")
+        require_mfa = bool(request.form.get("require_admin_mfa"))
+        mfa_ok = not (require_mfa and not current_user.mfa_enabled)
+        if not mfa_ok:
+            flash("Turn on two-step sign-in for your own account first (on your profile page), "
+                  "then require it for admins.", "error")
+        else:
+            _set_setting("require_admin_mfa", "1" if require_mfa else "0")
 
         # Shopping: store label and search link ({q} = item name)
         store_name = request.form.get("store_name", "").strip()[:60]
@@ -407,7 +459,7 @@ def settings():
                 logo_setting.value = ""
                 db.session.commit()
         
-        if store_ok:
+        if store_ok and mfa_ok:
             flash("Settings saved.", "success")
         else:
             flash("Your other settings were saved.", "success")
@@ -418,7 +470,8 @@ def settings():
     from routes.shopping import _store_settings
     store_name, store_url = _store_settings()
     show_author = SiteSetting.query.filter_by(key="public_show_author").first()
-    return render_template("admin/settings.html",
+    from routes.auth import admin_mfa_required
+    return render_template("admin/settings.html", require_admin_mfa=admin_mfa_required(),
                            store_name=store_name, store_search_url=store_url,
                            public_show_author=bool(show_author and show_author.value == "1"),
                            logo_file=logo_file.value if logo_file else "",

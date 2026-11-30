@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Two-step sign-in{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/tools.css', v=asset_v) }}">{% endblock %}
+{% block content %}
+<div class="auth-wrapper">
+    <div class="card auth-card">
+        <h1>Enter your code</h1>
+        <p class="auth-subtitle">Open your authenticator app and enter the 6-digit code for {{ app_name() }}.</p>
+        <form method="POST">
+            <div class="form-group">
+                <label for="code">Code</label>
+                <input type="text" id="code" name="code" required autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="20" autofocus class="mfa-code-input">
+                <div class="form-hint">Lost your phone? Enter one of your recovery codes instead.</div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+        </form>
+        <p class="auth-footer"><a href="{{ url_for('auth.login') }}">Start again</a></p>
+    </div>
+</div>
+{% endblock %}

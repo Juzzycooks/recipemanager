@@ -7,13 +7,29 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 
 - **Auth:** `Authorization: Bearer <token>`. Get a token from `POST /auth/login` (or `/auth/setup` on a fresh server). Tokens are stored hashed and expire after 90 days without use (each use extends them; a request with an expired token gets `401` `token_expired`). They are revoked by `POST /auth/logout` or `DELETE /auth/tokens/{id}`. Any password change or reset (yours, or an admin setting it) signs out every other device and browser session; the device that changed it stays signed in. Cookie sessions are ignored, so CSRF does not apply.
 - **Bodies:** JSON (`Content-Type: application/json`). Endpoints that take files use `multipart/form-data`; recipe and collection create/update accept multipart too.
-- **Errors:** `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 401, `token_expired` 401, `forbidden` 403, `not_found` 404, `validation` 422, `conflict` 409, `rate_limited` 429, plus `import_failed`, `no_caption`, `ocr_unavailable`, `restore_failed`, `setup_required`.
+- **Errors:** `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 401, `token_expired` 401, `invalid_credentials` 401/403, `mfa_required` 401, `invalid_mfa_code` 401/403, `mfa_enrolment_required` 403, `forbidden` 403, `not_found` 404, `validation` 422, `conflict` 409, `rate_limited` 429, plus `import_failed`, `no_caption`, `ocr_unavailable`, `restore_failed`, `setup_required`.
 - **Lists:** `{"items": [...]}`. Recipes add `page`, `per_page` (max 100), `total`, `pages`.
 - **Dates:** ISO 8601 UTC (`2026-10-01T09:30:00+00:00`); plan days are `YYYY-MM-DD`.
 - **Images:** `image_url` / `thumb_url` are a path on this server (`/admin/uploads/...`, no token needed) or an absolute `https://` link. Empty string means no picture (show a letter tile).
 - **Ingredients / instructions** are plain text with `# Heading` lines as section markers. Every recipe also carries `ingredient_sections` / `instruction_sections`: `[{heading|null, lines[]}]`.
 - **Deletes and unshares** return `204` with no body, except `DELETE /collections/{id}` (`200` with `{ok, restorable_until}`, see [Collections](#collections-your-own)) and `DELETE /recipes/{id}` (a restore token).
 - One shared recipe library; ratings are per user, favourites, cook history, collections and meal plan are per user. The shopping list is per user, or shared by a [household](#households). Only a recipe's owner or an admin can edit or delete it.
+
+## Signing in and two-step sign-in
+
+`POST /auth/login` with `{username, password, device_name}`:
+
+| Answer | Meaning | Client should |
+|---|---|---|
+| `200 {token, user}` | signed in; `user.mfa_enabled` says whether the account uses two-step sign-in | store the token |
+| `401 invalid_credentials` | wrong username or password | stay on the sign-in screen |
+| `401 mfa_required` | the password is right and the account uses two-step sign-in; no token was issued | ask for the 6-digit code (or a recovery code) and send the same request again with `otp` (or `recovery_code`) |
+| `401 invalid_mfa_code` | the code is wrong, too old or already used (each code works once) | ask again |
+| `429 rate_limited` | too many failures | wait a few minutes |
+
+`mfa_required` is only ever sent after a correct password, so it doesn't reveal who uses two-step sign-in. Codes are TOTP (RFC 6238: SHA-1, 6 digits, 30 seconds, one step of clock drift either way). Recovery codes look like `abcd-efgh-jkmn`; case, spaces and dashes are ignored. Each works once.
+
+Any other `401` on an authenticated request (`unauthorized`: missing, invalid or revoked token; `token_expired`: unused for 90 days) means the token is no longer valid: sign out locally and show the sign-in screen. Password resets never turn two-step sign-in off, and a token can't turn it off without the password and a code.
 
 ## Endpoints
 
@@ -23,7 +39,7 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 | `GET /site` | `{api_version, name, logo_url, setup_required, ocr_available, store}` |
 | `GET /units` | `{version, liquids[], solids[{name, grams_per_cup, us_cups}]}`, the ingredient table for converting cups and ounces (`static/unit-ingredients.json`) |
 | `POST /auth/setup` | `{username, password, email?, device_name?}` first admin only (409 after). Returns `{token, user}` |
-| `POST /auth/login` | `{username, password, device_name?}` returns `{token, user}`. 5 failures per 5 min per IP/user, then 429 |
+| `POST /auth/login` | `{username, password, device_name?, otp?, recovery_code?}` returns `{token, user}`. See [Signing in](#signing-in-and-two-step-sign-in) for the error codes. Failed passwords and codes count toward the limiter (then 429 `rate_limited`) |
 | `POST /auth/forgot-password` | `{email}` always answers the same |
 | `GET /shared/recipes/{token}` | public recipe (no notes, ratings or comments; author only if the admin setting allows) |
 | `GET /shared/collections/{token-or-slug}` and `/recipes/{id}` | public collection / a recipe in it |
@@ -37,6 +53,11 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 | `GET /me`, `PATCH /me` | `{email}` |
 | `POST /me/password` | `{current_password, new_password}` |
 | `DELETE /me` | `{password}` deletes your account and everything you added; 422 for the last admin |
+| `GET /me/mfa` | `{enabled, enabled_at, recovery_codes_left}` |
+| `POST /me/mfa/setup` | starts two-step sign-in: `{secret, otpauth_uri}` (base32 secret; show the URI as a QR code). Nothing changes until `enable`; the setup lasts 15 minutes. 409 if it's already on |
+| `POST /me/mfa/enable` | `{code}` (6 digits from the app) turns it on and returns `{recovery_codes: [10], user}`, shown once. Every other token and browser session is signed out; this token stays. 403 `invalid_mfa_code`, 422 if the setup expired |
+| `DELETE /me/mfa` | `{password, code}` turns it off; `code` is a TOTP or a recovery code (or send `recovery_code`). Signs out other devices. 403 `invalid_credentials` / `invalid_mfa_code` |
+| `POST /me/mfa/recovery-codes` | `{password, code}` (a TOTP, not a recovery code) replaces the recovery codes: `{recovery_codes}` |
 
 ### Recipes
 | | |
@@ -161,7 +182,9 @@ Invite codes are 8 characters without 0, O, 1, I or L, shown as `ABCD-EFGH`.
 `GET /extras`, `POST/DELETE /extras/{slug}/share`. `GET /calculators`, `GET /calculators/{id}`; admin: `POST`, `PATCH`, `DELETE`.
 
 ### Admin (admin tokens only)
-`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`), `GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
+When the site setting **Require two-step sign-in for admins** is on, an admin without it gets `403 mfa_enrolment_required` here until they enrol (`/me/mfa/setup`).
+
+`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`), `GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `require_admin_mfa` (422 unless you use two-step sign-in yourself), `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
 
 ## Not in the API (yet)
 

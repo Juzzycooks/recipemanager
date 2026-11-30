@@ -29,6 +29,13 @@ class User(UserMixin, db.Model):
     household_id = db.Column(db.Integer, db.ForeignKey("household.id"), nullable=True)
     # Part of the login session id (see get_id). Bumping it signs the account out of every browser.
     session_version = db.Column(db.Integer, nullable=False, default=1)
+    # Two-step sign-in (mfa.py). On when mfa_enabled_at is set. totp_last_step is the last time step
+    # used, so a code can't be replayed. The pending secret is an API enrolment awaiting its first code.
+    totp_secret = db.Column(db.String(64), nullable=True)
+    totp_last_step = db.Column(db.Integer, nullable=True)
+    mfa_enabled_at = db.Column(db.DateTime, nullable=True)
+    totp_pending_secret = db.Column(db.String(64), nullable=True)
+    totp_pending_at = db.Column(db.DateTime, nullable=True)
     recipes = db.relationship("Recipe", backref="author", lazy=True,
                               cascade="all, delete-orphan")
 
@@ -37,6 +44,10 @@ class User(UserMixin, db.Model):
 
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
+
+    @property
+    def mfa_enabled(self):
+        return bool(self.mfa_enabled_at and self.totp_secret)
 
     def get_id(self):
         """Flask-Login session id: "<id>:<session_version>", so a bumped version ends old sessions."""
@@ -261,6 +272,16 @@ class ApiToken(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     last_used_at = db.Column(db.DateTime, nullable=True)
     user = db.relationship("User", backref=db.backref("api_tokens", cascade="all, delete-orphan"))
+
+
+class RecoveryCode(db.Model):
+    """Single-use two-step sign-in recovery code (SHA-256 of the normalised code, never the code)."""
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    used_at = db.Column(db.DateTime, nullable=True)
+    user = db.relationship("User", backref=db.backref("recovery_codes", cascade="all, delete-orphan"))
 
 
 def revoke_all_access(user, keep_token_id=None):

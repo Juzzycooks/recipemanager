@@ -34,5 +34,25 @@
         </div>
     </form>
 </div>
+{% if user and user.mfa_enabled and user.id != current_user.id %}
+<div class="card">
+    <h3 class="card-title card-title-gap">Two-step sign-in</h3>
+    <p class="muted import-lead">{{ user.username }} uses two-step sign-in. Reset it if they've lost their phone and their recovery codes. They'll be signed out everywhere and can set it up again from their profile.</p>
+    <form method="POST" action="{{ url_for('admin.reset_user_mfa', user_id=user.id) }}">
+        <div class="form-group">
+            {% if current_user.mfa_enabled %}
+            <label for="mfa-confirm">Your code from your authenticator app</label>
+            <input type="text" id="mfa-confirm" name="confirm" required autocomplete="one-time-code" inputmode="numeric" maxlength="10">
+            {% else %}
+            <label for="mfa-confirm">Your password</label>
+            <input type="password" id="mfa-confirm" name="confirm" required autocomplete="current-password">
+            {% endif %}
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-danger btn-sm">Reset two-step sign-in</button>
+        </div>
+    </form>
+</div>
+{% endif %}
 </div>
 {% endblock %}

@@ -246,6 +246,16 @@ def migrate(db_path):
                 print("Migration: Added 'session_version' column to user table")
             except sqlite3.OperationalError:
                 pass
+        # Two-step sign-in (mfa.py)
+        for col, decl in (("totp_secret", "VARCHAR(64)"), ("totp_last_step", "INTEGER"),
+                          ("mfa_enabled_at", "DATETIME"), ("totp_pending_secret", "VARCHAR(64)"),
+                          ("totp_pending_at", "DATETIME")):
+            if col not in user_cols:
+                try:
+                    cursor.execute(f"ALTER TABLE user ADD COLUMN {col} {decl}")
+                    print(f"Migration: Added '{col}' column to user table")
+                except sqlite3.OperationalError:
+                    pass
 
     if "shopping_list_item" in existing_tables:
         shop_cols = get_existing_columns(cursor, "shopping_list_item")

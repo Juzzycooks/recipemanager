@@ -28,7 +28,7 @@
 <tr>
 <th scope="row" class="cell-primary"><a href="{{ url_for('admin.edit_user', user_id=user.id) }}">{{ user.username }}</a></th>
 <td class="cell-muted">{{ user.email or 'None' }}</td>
-<td>{% if user.is_admin %}<span class="badge badge-accent">Admin</span>{% else %}<span class="badge badge-muted">User</span>{% endif %}</td>
+<td>{% if user.is_admin %}<span class="badge badge-accent">Admin</span>{% else %}<span class="badge badge-muted">User</span>{% endif %}{% if user.mfa_enabled %} <span class="badge badge-muted" title="Uses two-step sign-in">2-step</span>{% endif %}</td>
 <td>{{ user.recipes|length }}</td>
 <td>
 <div class="row-tools">

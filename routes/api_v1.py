@@ -15,6 +15,7 @@ from flask import Blueprint, current_app, g, jsonify, request, url_for
 from werkzeug.exceptions import HTTPException
 
 import households
+import mfa
 from images import delete_image
 from models import (
     ApiToken, Calculator, Category, Collection, Comment, CookLog, ExtraShare, Favorite,
@@ -107,6 +108,11 @@ def api_auth(admin=False):
             g.api_user, g.api_token = token.user, token
             if admin and not token.user.is_admin:
                 raise ApiError("forbidden", "Admins only.", 403)
+            if admin:
+                from routes.auth import needs_mfa_enrolment
+                if needs_mfa_enrolment(token.user):
+                    raise ApiError("mfa_enrolment_required",
+                                   "This site needs admins to use two-step sign-in. Turn it on first.", 403)
             return f(*args, **kwargs)
         return wrapper
     return deco
@@ -220,7 +226,7 @@ def _user_brief(u):
 
 def _user_full(u):
     return {"id": u.id, "username": u.username, "email": u.email or "", "is_admin": bool(u.is_admin),
-            "created_at": _iso(u.created_at)}
+            "mfa_enabled": u.mfa_enabled, "created_at": _iso(u.created_at)}
 
 
 def _recipe_brief(r):
@@ -369,6 +375,14 @@ def login():
     if not (user and user.check_password(password)):
         _record_attempt(ip, username)
         raise ApiError("invalid_credentials", "Invalid username or password.", 401)
+    if user.mfa_enabled:
+        # Only reported after a correct password, so it doesn't reveal who uses two-step sign-in.
+        otp, recovery = b.text("otp"), b.text("recovery_code")
+        if not otp and not recovery:
+            raise ApiError("mfa_required", "Enter the 6-digit code from your authenticator app.", 401)
+        if not mfa.check_second_factor(user, code=otp, recovery_code=recovery):
+            _record_attempt(ip, username)
+            raise ApiError("invalid_mfa_code", "That code didn't work. Enter the newest code, or a recovery code.", 401)
     _clear_attempts(ip, username)
     return jsonify(token=_issue_token(user, b.text("device_name")), user=_user_full(user))
 
@@ -477,6 +491,98 @@ def change_password():
     revoke_all_access(me(), keep_token_id=g.api_token.id)  # every browser and other device signs out
     db.session.commit()
     return _no_content()
+
+
+# ── Two-step sign-in (TOTP) ──
+
+MFA_SETUP_TTL = timedelta(minutes=15)
+
+
+def _check_password_and_code(b, allow_recovery):
+    """For turning two-step sign-in off or making new codes: password, then a code. Failures count
+    toward the sign-in limiter."""
+    from routes.auth import _is_rate_limited, _record_attempt
+    ip, user = request.remote_addr or "unknown", me()
+    if _is_rate_limited(ip, user.username):
+        raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
+    if not user.check_password(b.get("password") or ""):
+        _record_attempt(ip, user.username)
+        raise ApiError("invalid_credentials", "That isn't your password.", 403)
+    code, recovery = b.text("code"), b.text("recovery_code")
+    if not mfa.check_second_factor(user, code=code, recovery_code=recovery if allow_recovery else None,
+                                   allow_recovery=allow_recovery):
+        _record_attempt(ip, user.username)
+        raise ApiError("invalid_mfa_code", "That code didn't work. Enter the newest code from your authenticator app.", 403)
+
+
+@api_v1_bp.route("/me/mfa")
+@api_auth()
+def get_mfa():
+    user = me()
+    return jsonify(enabled=user.mfa_enabled, enabled_at=_iso(user.mfa_enabled_at),
+                   recovery_codes_left=mfa.recovery_codes_left(user) if user.mfa_enabled else 0)
+
+
+@api_v1_bp.route("/me/mfa/setup", methods=["POST"])
+@api_auth()
+def mfa_setup():
+    """Start enrolment: a new secret to add to an authenticator app. Nothing changes until /me/mfa/enable."""
+    user = me()
+    if user.mfa_enabled:
+        raise ApiError("conflict", "Two-step sign-in is already on. Turn it off first to set it up again.", 409)
+    secret = mfa.new_secret()
+    user.totp_pending_secret, user.totp_pending_at = secret, _now()
+    db.session.commit()
+    return jsonify(secret=secret, otpauth_uri=mfa.otpauth_uri(secret, user.username))
+
+
+@api_v1_bp.route("/me/mfa/enable", methods=["POST"])
+@api_auth()
+def mfa_enable():
+    from routes.auth import _is_rate_limited, _record_attempt
+    user, ip = me(), request.remote_addr or "unknown"
+    if user.mfa_enabled:
+        raise ApiError("conflict", "Two-step sign-in is already on.", 409)
+    started = _aware(user.totp_pending_at)
+    if not user.totp_pending_secret or started is None or _now() - started > MFA_SETUP_TTL:
+        raise ApiError("validation", "Start again with POST /me/mfa/setup; that setup has expired.", 422)
+    if _is_rate_limited(ip, user.username):
+        raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
+    step = mfa.verify_totp(user.totp_pending_secret, Body().text("code"))
+    if step is None:
+        _record_attempt(ip, user.username)
+        raise ApiError("invalid_mfa_code", "That code didn't match. Check the phone's clock, then enter the newest code.", 403)
+    codes = mfa.enable(user, user.totp_pending_secret, step)
+    revoke_all_access(user, keep_token_id=g.api_token.id)  # older sign-ins can't skip the new step
+    db.session.commit()
+    return jsonify(recovery_codes=codes, user=_user_full(user))
+
+
+@api_v1_bp.route("/me/mfa", methods=["DELETE"])
+@api_auth()
+def mfa_disable():
+    """Needs the password and a code (a TOTP, or a recovery code as `code` or `recovery_code`)."""
+    user = me()
+    if not user.mfa_enabled:
+        raise ApiError("conflict", "Two-step sign-in is already off.", 409)
+    _check_password_and_code(Body(), allow_recovery=True)
+    mfa.disable(user)
+    revoke_all_access(user, keep_token_id=g.api_token.id)
+    db.session.commit()
+    return _no_content()
+
+
+@api_v1_bp.route("/me/mfa/recovery-codes", methods=["POST"])
+@api_auth()
+def mfa_recovery_codes():
+    """Replace the recovery codes. Needs the password and a TOTP from the authenticator app."""
+    user = me()
+    if not user.mfa_enabled:
+        raise ApiError("conflict", "Two-step sign-in is off, so there are no recovery codes.", 409)
+    _check_password_and_code(Body(), allow_recovery=False)
+    codes = mfa.replace_recovery_codes(user)
+    db.session.commit()
+    return jsonify(recovery_codes=codes)
 
 
 # ── Categories ──
@@ -1850,6 +1956,7 @@ def _settings_payload():
     store_name, store_url = _store_settings()
     return {"site_name": _setting("site_name"), "logo_url": _upload_url(_setting("logo_file")),
             "public_show_author": _setting("public_show_author") == "1",
+            "require_admin_mfa": _setting("require_admin_mfa") == "1",
             "store_name": store_name, "store_search_url": store_url}
 
 
@@ -1864,10 +1971,14 @@ def admin_get_settings():
 def admin_update_settings():
     from routes.admin import _set_setting
     b = Body()
+    if b.has("require_admin_mfa") and b.flag("require_admin_mfa") and not me().mfa_enabled:
+        raise ApiError("validation", "Turn on two-step sign-in for your own account first.", 422)
     if b.has("site_name"):
         _set_setting("site_name", b.text("site_name"))
     if b.has("public_show_author"):
         _set_setting("public_show_author", "1" if b.flag("public_show_author") else "0")
+    if b.has("require_admin_mfa"):
+        _set_setting("require_admin_mfa", "1" if b.flag("require_admin_mfa") else "0")
     if b.has("store_search_url") or b.has("store_name"):
         url = b.text("store_search_url") if b.has("store_search_url") else _settings_payload()["store_search_url"]
         name = b.text("store_name")[:60] if b.has("store_name") else _settings_payload()["store_name"]
