@@ -4,10 +4,10 @@ import random
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, redirect, url_for, flash, request, make_response, jsonify, current_app
 from flask_login import login_required, current_user
-from models import db, User, Recipe, Category, Favorite, Rating, Comment, CookLog, Collection
+from models import db, User, Recipe, Category, Favorite, Rating, Comment, CookLog, Collection, EmailSend
 from links import clean_http_url
 from scraper import scrape_recipe, parse_pdf_recipe, _parse_caption_into_recipe
 from recipe_text import parse_recipe_text
@@ -1126,6 +1126,25 @@ def _is_local(target):
 
 # ── Email Recipe ──
 
+# Each send goes out through the site's SMTP account, so cap it per user (DB-backed: shared by
+# every gunicorn worker). Attempts count even if SMTP then fails.
+_EMAIL_LIMIT = 10
+_EMAIL_WINDOW = timedelta(hours=1)
+EMAIL_LIMIT_MSG = "You've emailed 10 recipes in the last hour. Try again a bit later."
+
+
+def email_rate_limited(user) -> bool:
+    now = datetime.now(timezone.utc)
+    EmailSend.query.filter(EmailSend.created_at < now - _EMAIL_WINDOW).delete()
+    db.session.commit()
+    return EmailSend.query.filter_by(user_id=user.id).count() >= _EMAIL_LIMIT
+
+
+def record_email_send(user):
+    db.session.add(EmailSend(user_id=user.id))
+    db.session.commit()
+
+
 @recipes_bp.route("/recipe/<int:recipe_id>/email", methods=["POST"])
 @login_required
 def email_recipe(recipe_id):
@@ -1136,6 +1155,10 @@ def email_recipe(recipe_id):
     if not is_valid_email(to_email):
         flash("Enter a valid email address to send the recipe to.", "error")
         return redirect(url_for("recipes.view", recipe_id=recipe_id))
+    if email_rate_limited(current_user):
+        flash(EMAIL_LIMIT_MSG, "error")
+        return redirect(url_for("recipes.view", recipe_id=recipe_id))
+    record_email_send(current_user)
 
     sent = send_recipe_email(to_email, recipe, current_user.username)
     if sent:

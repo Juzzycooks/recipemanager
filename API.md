@@ -21,13 +21,15 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 
 | Answer | Meaning | Client should |
 |---|---|---|
-| `200 {token, user}` | signed in; `user.mfa_enabled` says whether the account uses two-step sign-in | store the token |
+| `200 {token, user}` | signed in; `user.mfa_enabled` says whether the account uses two-step sign-in, `user.must_change_password` whether an admin set the password (see below) | store the token |
 | `401 invalid_credentials` | wrong username or password | stay on the sign-in screen |
 | `401 mfa_required` | the password is right and the account uses two-step sign-in; no token was issued | ask for the 6-digit code (or a recovery code) and send the same request again with `otp` (or `recovery_code`) |
 | `401 invalid_mfa_code` | the code is wrong, too old or already used (each code works once) | ask again |
 | `429 rate_limited` | too many failures | wait a few minutes |
 
 `mfa_required` is only ever sent after a correct password, so it doesn't reveal who uses two-step sign-in. Codes are TOTP (RFC 6238: SHA-1, 6 digits, 30 seconds, one step of clock drift either way). Recovery codes look like `abcd-efgh-jkmn`; case, spaces and dashes are ignored. Each works once.
+
+`must_change_password` is true after an admin creates the account or sets its password, and false once the user changes it (`POST /me/password`, or the web profile or a reset link). The website sends such a user to their profile until they do; the API doesn't block anything, so a client should offer to change the password.
 
 Any other `401` on an authenticated request (`unauthorized`: missing, invalid or revoked token; `token_expired`: unused for 90 days) means the token is no longer valid: sign out locally and show the sign-in screen. Password resets never turn two-step sign-in off, and a token can't turn it off without the password and a code.
 
@@ -50,7 +52,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 |---|---|
 | `POST /auth/logout` | revoke this token |
 | `GET /auth/tokens`, `DELETE /auth/tokens/{id}` | list (`id, name, created_at, last_used_at, expires_at, current`) / revoke devices |
-| `GET /me`, `PATCH /me` | `{email}` |
+| `GET /me`, `PATCH /me` | `{email}`. Both return the user object `{id, username, email, is_admin, mfa_enabled, must_change_password, created_at}` |
 | `POST /me/password` | `{current_password, new_password}`. Wrong passwords here, on `DELETE /me` and on the `/me/mfa` endpoints count toward the sign-in limiter (429 when locked out) |
 | `DELETE /me` | `{password}` deletes your account and everything you added; 422 for the last admin |
 | `GET /me/mfa` | `{enabled, enabled_at, recovery_codes_left}` |
@@ -79,7 +81,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 | `POST` / `DELETE /recipes/{id}/share` | returns `{share_url}` |
 | `POST /recipes/{id}/made` | log a cook. No body, JSON `{note?}`, or multipart `note` + `photo`. `201` with a [cook-log entry](#cook-history) plus `made_count`; `422` if `photo` isn't an image |
 | `GET /recipes/{id}/cook-history` | `{items: [entry]}`, your cooks of this recipe, newest first |
-| `POST /recipes/{id}/email` | `{email}` |
+| `POST /recipes/{id}/email` | `{email}`. 10 per user per hour (shared with the website), then 429 `rate_limited` |
 | `GET /categories`, `POST` (admin) `{name}`, `DELETE /categories/{id}` (admin) | |
 
 ### Import (nothing saves until `/import/save`, except the bulk forms)
@@ -184,7 +186,7 @@ Invite codes are 8 characters without 0, O, 1, I or L, shown as `ABCD-EFGH`.
 ### Admin (admin tokens only)
 When the site setting **Require two-step sign-in for admins** is on, an admin without it gets `403 mfa_enrolment_required` here until they enrol (`/me/mfa/setup`).
 
-`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`), `GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `require_admin_mfa` (422 unless you use two-step sign-in yourself), `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
+`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`). New users, and users whose password an admin sets (not your own), get `must_change_password: true`, `GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `require_admin_mfa` (422 unless you use two-step sign-in yourself), `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
 
 ## Not in the API (yet)
 

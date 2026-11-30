@@ -3,8 +3,19 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
 from flask import current_app
+from markupsafe import escape
 
 from links import site_root
+
+
+def _e(value):
+    """HTML-escape a value for the HTML part (usernames, recipe text and links are user-controlled)."""
+    return escape("" if value is None else str(value))
+
+
+def _one_line(value):
+    """Header-safe text: no CR/LF."""
+    return " ".join(str(value or "").split())
 
 
 def send_welcome_email(to_email, username, password):
@@ -40,15 +51,15 @@ def send_welcome_email(to_email, username, password):
     )
     html = (
         f"<h2>Welcome to Spoonmate 🍳</h2>"
-        f"<p>Hi <strong>{username}</strong>,</p>"
+        f"<p>Hi <strong>{_e(username)}</strong>,</p>"
         f"<p>Your account has been created. Here are your login details:</p>"
         f"<table style='border-collapse:collapse;'>"
         f"<tr><td style='padding:4px 12px;font-weight:600;'>Username</td>"
-        f"<td style='padding:4px 12px;'>{username}</td></tr>"
+        f"<td style='padding:4px 12px;'>{_e(username)}</td></tr>"
         f"<tr><td style='padding:4px 12px;font-weight:600;'>Password</td>"
-        f"<td style='padding:4px 12px;'><code>{password}</code></td></tr>"
+        f"<td style='padding:4px 12px;'><code>{_e(password)}</code></td></tr>"
         f"</table>"
-        f"<p style='margin-top:16px;'><a href='{site_url}' style='display:inline-block;padding:10px 20px;"
+        f"<p style='margin-top:16px;'><a href='{_e(site_url)}' style='display:inline-block;padding:10px 20px;"
         f"background:#c0440e;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;'>Log In Now</a></p>"
         f"<p style='margin-top:16px;'>Please change your password after logging in.</p>"
         f"<p>Happy cooking! 🍽️</p>"
@@ -103,9 +114,9 @@ def send_password_reset_email(to_email, username, reset_url):
     )
     html = (
         f"<h2>Password reset</h2>"
-        f"<p>Hi <strong>{username}</strong>,</p>"
+        f"<p>Hi <strong>{_e(username)}</strong>,</p>"
         f"<p>A password reset was requested for your Spoonmate account.</p>"
-        f"<p><a href='{reset_url}' style='display:inline-block;padding:10px 20px;"
+        f"<p><a href='{_e(reset_url)}' style='display:inline-block;padding:10px 20px;"
         f"background:#c0440e;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;'>"
         f"Reset password</a></p>"
         f"<p style='color:#666;font-size:13px;'>This link is valid for 1 hour. "
@@ -144,7 +155,7 @@ def send_recipe_email(to_email, recipe, sender_name):
     site_url = site_root()
 
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"Recipe: {recipe.title}"
+    msg["Subject"] = f"Recipe: {_one_line(recipe.title)}"
 
     from_email = cfg["SMTP_USER"]
     from_name = cfg.get("SMTP_FROM", "").strip()
@@ -167,25 +178,26 @@ def send_recipe_email(to_email, recipe, sender_name):
         f"---\nSent from Spoonmate"
     )
 
-    ing_html = "".join(f"<li>{line.strip()}</li>" for line in recipe.ingredients.split("\n") if line.strip())
-    ins_html = "".join(f"<li style='margin-bottom:8px;'>{line.strip()}</li>" for line in recipe.instructions.split("\n") if line.strip())
+    ing_html = "".join(f"<li>{_e(line.strip())}</li>" for line in (recipe.ingredients or "").split("\n") if line.strip())
+    ins_html = "".join(f"<li style='margin-bottom:8px;'>{_e(line.strip())}</li>" for line in (recipe.instructions or "").split("\n") if line.strip())
+    desc_html = f"<p style='color:#666;'>{_e(recipe.description)}</p>" if recipe.description else ""
+    meta_html = "".join(f"<span>{label}: {_e(value)}</span>" for label, value in
+                        (("Prep", recipe.prep_time), ("Cook", recipe.cook_time), ("Servings", recipe.servings)) if value)
 
     html = (
         f"<div style='max-width:600px;margin:0 auto;font-family:-apple-system,sans-serif;'>"
-        f"<p style='color:#666;'>{sender_name} shared a recipe with you</p>"
-        f"<h1 style='color:#1a1a1a;'>{recipe.title}</h1>"
-        f"{'<p style=\"color:#666;\">' + recipe.description + '</p>' if recipe.description else ''}"
+        f"<p style='color:#666;'>{_e(sender_name)} shared a recipe with you</p>"
+        f"<h1 style='color:#1a1a1a;'>{_e(recipe.title)}</h1>"
+        f"{desc_html}"
         f"<div style='display:flex;gap:24px;padding:12px 0;border-top:1px solid #e5e5e3;border-bottom:1px solid #e5e5e3;margin:16px 0;color:#666;font-size:14px;'>"
-        f"{'<span>Prep: ' + recipe.prep_time + '</span>' if recipe.prep_time else ''}"
-        f"{'<span>Cook: ' + recipe.cook_time + '</span>' if recipe.cook_time else ''}"
-        f"{'<span>Servings: ' + recipe.servings + '</span>' if recipe.servings else ''}"
+        f"{meta_html}"
         f"</div>"
         f"<h3 style='color:#c0440e;text-transform:uppercase;font-size:13px;letter-spacing:0.04em;'>Ingredients</h3>"
         f"<ul style='padding-left:20px;'>{ing_html}</ul>"
         f"<h3 style='color:#c0440e;text-transform:uppercase;font-size:13px;letter-spacing:0.04em;margin-top:24px;'>Instructions</h3>"
         f"<ol style='padding-left:20px;'>{ins_html}</ol>"
         f"<hr style='border:none;border-top:1px solid #e5e5e3;margin-top:24px;'>"
-        f"<p style='font-size:12px;color:#999;'>Sent from <a href='{site_url}' style='color:#c0440e;'>Spoonmate</a></p>"
+        f"<p style='font-size:12px;color:#999;'>Sent from <a href='{_e(site_url)}' style='color:#c0440e;'>Spoonmate</a></p>"
         f"</div>"
     )
 

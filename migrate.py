@@ -256,6 +256,13 @@ def migrate(db_path):
                     print(f"Migration: Added '{col}' column to user table")
                 except sqlite3.OperationalError:
                     pass
+        # Admin-set passwords must be changed at the next web sign-in
+        if "must_change_password" not in user_cols:
+            try:
+                cursor.execute("ALTER TABLE user ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0")
+                print("Migration: Added 'must_change_password' column to user table")
+            except sqlite3.OperationalError:
+                pass
 
     if "shopping_list_item" in existing_tables:
         shop_cols = get_existing_columns(cursor, "shopping_list_item")

@@ -36,6 +36,9 @@ class User(UserMixin, db.Model):
     mfa_enabled_at = db.Column(db.DateTime, nullable=True)
     totp_pending_secret = db.Column(db.String(64), nullable=True)
     totp_pending_at = db.Column(db.DateTime, nullable=True)
+    # Set when an admin creates the account or sets its password; the web app sends the user to
+    # change it before anything else. Cleared when they choose their own.
+    must_change_password = db.Column(db.Boolean, nullable=False, default=False)
     recipes = db.relationship("Recipe", backref="author", lazy=True,
                               cascade="all, delete-orphan")
 
@@ -251,6 +254,14 @@ class LoginAttempt(db.Model):
     username = db.Column(db.String(80), index=True, default="")
     created_at = db.Column(db.DateTime, index=True,
                            default=lambda: datetime.now(timezone.utc))
+
+
+class EmailSend(db.Model):
+    """A recipe emailed by a user, kept for an hour for the per-user send limit (shared across workers)."""
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, index=True, default=lambda: datetime.now(timezone.utc))
+    user = db.relationship("User", backref=db.backref("email_sends", cascade="all, delete-orphan"))
 
 
 class PasswordResetToken(db.Model):

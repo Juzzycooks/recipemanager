@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from flask import Blueprint, render_template, redirect, url_for, flash, request, session, current_app, make_response
 from flask_login import login_user, logout_user, login_required, current_user
+from werkzeug.security import check_password_hash, generate_password_hash
 from models import db, User, LoginAttempt, PasswordResetToken, SiteSetting, revoke_all_access
 import households
 import mfa
@@ -25,6 +26,10 @@ _USER_WINDOW = timedelta(minutes=15)
 _RESET_TOKEN_TTL = timedelta(hours=1)
 _MFA_PENDING_TTL = 5 * 60   # seconds between a correct password and the code
 _MFA_SETUP_TTL = 15 * 60    # seconds to scan the QR code and confirm it
+
+# Checked against when a sign-in names no account, so it costs the same scrypt run as a real
+# password check and the response time doesn't reveal which usernames exist.
+_DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(16), method="scrypt")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -89,6 +94,14 @@ def _clear_attempts(ip: str, username: str = ""):
         return
     LoginAttempt.query.filter(LoginAttempt.ip == ip, LoginAttempt.username == name).delete()
     db.session.commit()
+
+
+def check_login_password(user, password: str) -> bool:
+    """user.check_password(password), doing the same work when user is None (and returning False)."""
+    if user is None:
+        check_password_hash(_DUMMY_PASSWORD_HASH, password or "")
+        return False
+    return user.check_password(password or "")
 
 
 def recheck_password(user, password: str, ip: str) -> str:
@@ -167,6 +180,9 @@ def needs_mfa_enrolment(user) -> bool:
 def _finish_login(user, next_page=None):
     login_user(user)
     session.permanent = True
+    if user.must_change_password:
+        flash(_MUST_CHANGE_MSG, "error")
+        return redirect(url_for("auth.profile", _anchor="password"))
     if needs_mfa_enrolment(user):
         flash("This site needs admins to use two-step sign-in. Set it up below to reach the admin pages.", "error")
         return redirect(url_for("auth.profile", _anchor="mfa"))
@@ -188,7 +204,7 @@ def login():
             return redirect(url_for("auth.login"))
 
         user = find_user(username)
-        if user and user.check_password(password):
+        if check_login_password(user, password):
             next_page = request.args.get("next")
             if not (next_page and _is_safe_redirect(next_page)):
                 next_page = None
@@ -204,6 +220,23 @@ def login():
         flash("Invalid username or password.", "error")
         return redirect(url_for("auth.login"))
     return render_template("auth/login.html")
+
+
+_MUST_CHANGE_MSG = "Your password was set by an admin. Choose a new one to keep going."
+# Reachable while a password change is owed: the profile page (it also has two-step sign-in),
+# signing out and the second sign-in step. The APIs report the flag but don't block.
+_MUST_CHANGE_OK = {"auth.profile", "auth.logout", "auth.login_mfa", "static", "service_worker"}
+
+
+@auth_bp.before_app_request
+def _require_password_change():
+    if not current_user.is_authenticated or not current_user.must_change_password:
+        return None
+    endpoint = request.endpoint or ""
+    if endpoint in _MUST_CHANGE_OK or request.blueprint in ("api_v1", "api"):
+        return None
+    flash(_MUST_CHANGE_MSG, "error")
+    return redirect(url_for("auth.profile", _anchor="password"))
 
 
 def _pending_mfa_user():
@@ -299,6 +332,7 @@ def profile():
                 return redirect(url_for("auth.profile"))
             user = current_user._get_current_object()
             user.set_password(new_pw)
+            user.must_change_password = False
             revoke_all_access(user)  # other browsers and every app sign-in end here
             db.session.commit()
             login_user(user)         # ...but this browser stays signed in
@@ -505,6 +539,7 @@ def reset_password(token):
             return redirect(url_for("auth.reset_password", token=token))
         user = db.session.get(User, prt.user_id)
         user.set_password(new_pw)
+        user.must_change_password = False  # they chose this one themselves
         revoke_all_access(user)  # a stolen session or app token doesn't survive a reset
         prt.used = True
         # Invalidate any other outstanding tokens for this user

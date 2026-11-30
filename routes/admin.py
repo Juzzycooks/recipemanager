@@ -100,7 +100,7 @@ def add_user():
             flash("That username is taken. Try another.", "error")
             return redirect(url_for("admin.add_user"))
 
-        user = User(username=username, email=email, is_admin=is_admin)
+        user = User(username=username, email=email, is_admin=is_admin, must_change_password=True)
         user.set_password(gen_password)
         db.session.add(user)
         db.session.commit()
@@ -140,6 +140,7 @@ def edit_user(user_id):
                 flash("Password must contain both letters and numbers.", "error")
                 return redirect(url_for("admin.edit_user", user_id=user_id))
             user.set_password(new_pass)
+            user.must_change_password = user.id != current_user.id  # they choose their own at next sign-in
             revoke_all_access(user)  # signs them out of every browser and the app
         db.session.commit()
         if new_pass and user.id == current_user.id:

@@ -226,7 +226,8 @@ def _user_brief(u):
 
 def _user_full(u):
     return {"id": u.id, "username": u.username, "email": u.email or "", "is_admin": bool(u.is_admin),
-            "mfa_enabled": u.mfa_enabled, "created_at": _iso(u.created_at)}
+            "mfa_enabled": u.mfa_enabled, "must_change_password": bool(u.must_change_password),
+            "created_at": _iso(u.created_at)}
 
 
 def _recipe_brief(r):
@@ -363,7 +364,7 @@ def setup():
 
 @api_v1_bp.route("/auth/login", methods=["POST"])
 def login():
-    from routes.auth import _clear_attempts, _is_rate_limited, _record_attempt, find_user
+    from routes.auth import _clear_attempts, _is_rate_limited, _record_attempt, check_login_password, find_user
     if User.query.count() == 0:
         raise ApiError("setup_required", "No accounts yet. Create the admin with POST /api/v1/auth/setup.", 409)
     b = Body()
@@ -372,7 +373,7 @@ def login():
     if _is_rate_limited(ip, username):
         raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
     user = find_user(username)
-    if not (user and user.check_password(password)):
+    if not check_login_password(user, password):
         _record_attempt(ip, username)
         raise ApiError("invalid_credentials", "Invalid username or password.", 401)
     if user.mfa_enabled:
@@ -496,6 +497,7 @@ def change_password():
     if problem:
         raise ApiError("validation", problem, 422)
     me().set_password(new_pw)
+    me().must_change_password = False
     revoke_all_access(me(), keep_token_id=g.api_token.id)  # every browser and other device signs out
     db.session.commit()
     return _no_content()
@@ -1095,10 +1097,14 @@ def delete_cook_log(log_id):
 def email_recipe(recipe_id):
     from mailer import send_recipe_email
     from routes.auth import is_valid_email
+    from routes.recipes import EMAIL_LIMIT_MSG, email_rate_limited, record_email_send
     recipe = Recipe.query.get_or_404(recipe_id)
     to_email = Body().text("email")
     if not is_valid_email(to_email):
         raise ApiError("validation", "Enter a valid email address.", 422)
+    if email_rate_limited(me()):
+        raise ApiError("rate_limited", EMAIL_LIMIT_MSG, 429)
+    record_email_send(me())
     if not send_recipe_email(to_email, recipe, me().username):
         raise ApiError("email_failed", "The email couldn't be sent. Ask an admin to check the email settings.", 502)
     return _no_content()
@@ -1902,7 +1908,7 @@ def admin_create_user():
     if _find_user(username):
         raise ApiError("conflict", "That username is taken.", 409)
     password = secrets.token_urlsafe(12)
-    user = User(username=username, email=email, is_admin=b.flag("is_admin"))
+    user = User(username=username, email=email, is_admin=b.flag("is_admin"), must_change_password=True)
     user.set_password(password)
     db.session.add(user)
     db.session.commit()
@@ -1936,6 +1942,7 @@ def admin_update_user(user_id):
         if problem:
             raise ApiError("validation", problem, 422)
         user.set_password(b.text("new_password"))
+        user.must_change_password = user.id != me().id  # someone else's: they choose their own next
         revoke_all_access(user, keep_token_id=g.api_token.id if user.id == me().id else None)
     db.session.commit()
     return jsonify(_user_full(user))
