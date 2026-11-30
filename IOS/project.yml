@@ -161,7 +161,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
   RecipeManagerUITests:
-    # Drives the app against a real, seeded server (scripts/run-ui-tests.sh). Not in the RecipeManager scheme, so
+    # Drives the app against a real, seeded server. Not in the RecipeManager scheme, so
     # the unit-test run never needs a server. ScreenshotTests only runs when the script asks for screenshots.
     type: bundle.ui-testing
     platform: iOS

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/icon.png" alt="Spoonmate icon" width="112">
+  <img src="static/icon-192.png" alt="Spoonmate icon" width="112">
 </p>
 
 <h1 align="center">Spoonmate</h1>
@@ -17,10 +17,6 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/hero.png" alt="Spoonmate on iPhone: home, recipe, cooking mode, meal plan and dark theme" width="100%">
-</p>
-
 ---
 
 ## What it is
@@ -32,62 +28,6 @@ Nothing leaves your machine except what you choose to share: public links for a 
 - **One container, one volume.** SQLite and your pictures live in `/app/data`. Back up the folder and you have everything.
 - **Private by default.** Accounts, scrypt passwords, CSRF protection, login rate limiting, SSRF-guarded imports.
 - **Works on a phone in the kitchen.** Big type, a screen that stays awake, step-by-step cooking and timers.
-
----
-
-## Screenshots
-
-### iPhone
-
-<table>
-<tr>
-<td align="center" width="25%"><img src="docs/screenshots/ios/home.png" alt="Home"><br><sub><b>Home</b><br>Newest recipes and collections</sub></td>
-<td align="center" width="25%"><img src="docs/screenshots/ios/recipe.png" alt="Recipe"><br><sub><b>Recipe</b><br>Ingredients, rating, plan, share</sub></td>
-<td align="center" width="25%"><img src="docs/screenshots/ios/steps.png" alt="Steps"><br><sub><b>Steps</b><br>Numbered method</sub></td>
-<td align="center" width="25%"><img src="docs/screenshots/ios/cooking.png" alt="Cooking mode"><br><sub><b>Cooking mode</b><br>One step at a time, timers from the text</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="docs/screenshots/ios/collections.png" alt="Collections"><br><sub><b>Collections</b><br>Themed sets with public links</sub></td>
-<td align="center"><img src="docs/screenshots/ios/search.png" alt="Search"><br><sub><b>Search</b><br>Titles and ingredients, with filters</sub></td>
-<td align="center"><img src="docs/screenshots/ios/meal-plan.png" alt="Meal plan"><br><sub><b>Meal plan</b><br>A week at a glance</sub></td>
-<td align="center"><img src="docs/screenshots/ios/shopping.png" alt="Shopping list"><br><sub><b>Shopping list</b><br>By aisle or by recipe</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="docs/screenshots/ios/add-recipe.png" alt="Add a recipe"><br><sub><b>Add a recipe</b><br>Link, photo scan, PDF or by hand</sub></td>
-<td align="center"><img src="docs/screenshots/ios/settings.png" alt="Settings"><br><sub><b>Settings</b><br>Light/dark, five colour themes, offline</sub></td>
-<td align="center"><img src="docs/screenshots/ios/dark-terracotta.png" alt="Dark mode with the Terracotta theme"><br><sub><b>Dark + Terracotta</b><br>Every screen follows the theme</sub></td>
-<td align="center"><img src="docs/screenshots/ios/offline.png" alt="Offline banner"><br><sub><b>Offline</b><br>Everything still opens</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="docs/screenshots/ios/cook-history.png" alt="Cook history"><br><sub><b>Cook history</b><br>Every cook, with notes and photos</sub></td>
-<td align="center"><img src="docs/screenshots/ios/household.png" alt="Household"><br><sub><b>Household</b><br>Share the shopping list</sub></td>
-<td></td>
-<td></td>
-</tr>
-</table>
-
-### Web
-
-<p align="center">
-  <img src="docs/screenshots/web/shelf.png" alt="The recipe shelf" width="100%"><br>
-  <sub><b>The shelf.</b> Search, filter by category or collection, recently cooked, grid or list.</sub>
-</p>
-
-<table>
-<tr>
-<td width="50%"><img src="docs/screenshots/web/recipe.png" alt="A recipe page"><br><sub><b>Recipe page.</b> Start cooking, share, print, export, ratings, notes and comments.</sub></td>
-<td width="50%"><img src="docs/screenshots/web/cook-mode.png" alt="Cook mode"><br><sub><b>Cook mode.</b> Chalkboard theme, ingredient checklist, ½× / 1× / 2× scaling, timers.</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/web/meal-plan.png" alt="Weekly meal plan"><br><sub><b>Meal plan.</b> Drag meals between days, auto-generate a week, share a read-only link.</sub></td>
-<td width="50%"><img src="docs/screenshots/web/shopping-list.png" alt="Shopping list grouped by aisle"><br><sub><b>Shopping list.</b> Merges duplicates, groups by aisle, tags each item with its recipe.</sub></td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/screenshots/web/collections.png" alt="Collections"><br><sub><b>Collections.</b> Custom covers, your own URL slug, public pages with cook mode and print view.</sub></td>
-</tr>
-</table>
-
-> The screenshots use a demo library with original recipes and illustrations drawn by [`tools/seed_demo.py`](tools/seed_demo.py), so you can reproduce them on a fresh server.
 
 ---
 
@@ -261,7 +201,7 @@ open RecipeManager.xcodeproj
 
 What it needs from the server: the JSON API described in [`API.md`](API.md), which ships in the same image. Keep the server and app reasonably up to date together.
 
-Details, architecture, the offline design and the share extension are documented in [`IOS/README.md`](IOS/README.md). Planning to publish it yourself? [`IOS/APP_STORE.md`](IOS/APP_STORE.md) is a step-by-step App Store guide (iPhone only), and [`PRIVACY.md`](IOS/AppStore/PRIVACY.md) is a ready-made privacy policy.
+Details, architecture, the offline design and the share extension are documented in [`IOS/README.md`](IOS/README.md). [`PRIVACY.md`](IOS/AppStore/PRIVACY.md) is the app's privacy policy.
 
 **Good to know:** the ringing Clock-style timer and the Live Activity need iOS 26.1 or later and a real device (the simulator always denies AlarmKit); older iOS gets a repeating notification instead. Keychain Sharing is used so the Safari extension can see your sign-in.
 
@@ -335,11 +275,6 @@ pip install -r requirements.txt
 
 # run the server on http://localhost:5000 (data goes in ./data)
 DATA_DIR=./data python -c "from app import create_app; create_app().run(port=5000)"
-
-# tests
-python -m unittest discover -s tests -t .      # server, import, API
-node tests/test_cook.js                        # cook-mode logic
-python tests/smoke_routes.py                   # renders every route, reports server errors
 ```
 
 The Docker image installs `requirements.lock` (every package, transitive ones included, pinned with hashes; pip refuses anything that doesn't match), not `requirements.txt`. After editing `requirements.txt`, regenerate the lock in the same base image the Dockerfile uses:
@@ -350,13 +285,6 @@ docker run --rm -v "$PWD":/w -w /w python:3.13-alpine sh -c \
 ```
 
 Add `--upgrade` to move every package to the newest version the ranges allow.
-
-Useful tools:
-
-| | |
-|:--|:--|
-| `python3 tools/seed_demo.py http://localhost:5078` | fills an empty server with the demo library used in the screenshots |
-| `python3 tools/generate_icons.py` | redraws the app icon and writes the iPhone and web icons |
 
 iPhone tests: `xcodebuild test -project IOS/RecipeManager.xcodeproj -scheme RecipeManager -destination 'platform=iOS Simulator,name=iPhone 17'` (they decode real server responses saved in `IOS/RecipeManagerTests/Fixtures`).
 
@@ -382,12 +310,7 @@ ocr.py            Tesseract wrapper for photo import
 shopping_utils.py ingredient parsing, merging and aisle grouping
 templates/        Jinja templates      static/  CSS, JS, fonts, icons, guides
 IOS/              the iPhone app (SwiftUI, XcodeGen)
-tools/            demo data and icon generators
-docs/screenshots/ the images in this README
-tests/            unittest suites, cook-mode tests, smoke test
 ```
-
-The visual system ("The Well-Used Cookbook") is described in [`DESIGN.md`](DESIGN.md) and the product intent in [`PRODUCT.md`](PRODUCT.md). [`HANDOFF.md`](HANDOFF.md) is the maintainer's guide.
 
 ---
 
@@ -406,6 +329,6 @@ The visual system ("The Well-Used Cookbook") is described in [`DESIGN.md`](DESIG
 
 ## License
 
-Spoonmate is released under the [MIT License](LICENSE). That covers the server, the iPhone app, the tools, and the demo illustrations in `docs/` and `tools/seed_demo.py`.
+Spoonmate is released under the [MIT License](LICENSE). That covers the server and the iPhone app.
 
 The Alegreya typeface bundled in `static/fonts/` is by The Alegreya Project Authors and is licensed separately under the SIL Open Font License 1.1 (see [`static/fonts/OFL.txt`](static/fonts/OFL.txt)).

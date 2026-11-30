@@ -47,3 +47,19 @@ dist/
 IOS/**/xcuserdata/
 IOS/DerivedData/
 *.xcuserstate
+
+# ── Kept locally, not published (minimal repo) ──
+SECURITY_REVIEW.md
+HANDOFF.md
+wishlist.md
+PRODUCT.md
+DESIGN.md
+.impeccable/
+.claude/
+IOS/APP_STORE.md
+IOS/AppStore/*
+!IOS/AppStore/PRIVACY.md
+IOS/scripts/
+tests/
+tools/
+docs/

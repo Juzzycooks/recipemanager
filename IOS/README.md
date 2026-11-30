@@ -37,13 +37,7 @@ Pick a simulator and Run. On first launch tap **Get Started**, enter your server
   Device build check: `xcodebuild build -project RecipeManager.xcodeproj -scheme RecipeManager -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`.
 - **UI tests** (`RecipeManagerUITests`, own scheme, not run by the `RecipeManager` scheme): sign in, open a recipe, cook it to the
   end, add its ingredients to the shopping list and tick one, and tick an item offline and see it sent when back online. They run
-  against a real server, so use the script (needs Docker; it builds the image, starts and seeds a throwaway container on a free
-  localhost port, boots the simulator, runs the tests and removes the container):
-
-  ```bash
-  IOS/scripts/run-ui-tests.sh                  # SIMULATOR_ID=<udid> for another simulator
-  IOS/scripts/run-ui-tests.sh --screenshots    # retake docs/screenshots/ios and the App Store slides
-  ```
+  against a real, seeded server.
 
   They build signed ad hoc (`CODE_SIGN_IDENTITY=-`, no team) because the app keeps its sign-in in the Keychain and the offline
   test relaunches it. The app has two DEBUG-only launch arguments for them (`App/UITestHooks.swift`): `-UITestReset` (start
@@ -139,8 +133,8 @@ delete. The editor asks before a swipe-down throws away edits (`Components/Sheet
 
 ## Servings scale
 
-`Core/IngredientScaling.swift` is a port of `scaleLine` in `static/units.js` (same cases in `ScalingAndUndoTests.swift` and
-`tests/test_units.js`; keep them in step). It scales the leading amount, then units convert. Method text isn't scaled. The
+`Core/IngredientScaling.swift` is a port of `scaleLine` in `static/units.js` (same cases in `ScalingAndUndoTests.swift`;
+keep them in step). It scales the leading amount, then units convert. Method text isn't scaled. The
 choice isn't saved; cook mode gets it from the recipe page as `scale`.
 
 ## Siri and Shortcuts
@@ -213,7 +207,7 @@ new step.
   cycled afterwards so the music comes back up. Haptics and system sounds are allowed while recording (iOS mutes them
   by default), so the command haptic and foreground timer notifications still sound. AlarmKit alarms are system alarms and
   ring regardless; if one (or a call, or Siri) interrupts the session, listening resumes when the interruption ends.
-- The simulator can't exercise the microphone; check it on a phone (see HANDOFF.md).
+- The simulator can't exercise the microphone; check it on a phone.
 
 ## Kitchen timers
 
@@ -225,7 +219,7 @@ new step.
 - **Earlier iOS, or Alarms turned off:** a burst of local notifications (one every 10 seconds for a minute) with sound.
 
 Times in a step are found by `StepDurations` (a port of `findDurations` in `static/js/cook.js`; keep them in step, same cases
-in `CookAndExportTests.swift` / `HouseholdAndCookLogTests.swift` and `tests/test_cook.js`): "20 min", decimals with a point or a
+in `CookAndExportTests.swift` / `HouseholdAndCookLogTests.swift`): "20 min", decimals with a point or a
 comma ("1.5 hours", "1,5 hours"), fractions ("1/2 hour", "½ hour", "1 1/2 hours"), "a minute" / "an hour" / "one hour", seconds
 ("45 secs"), joined times ("1 hour and 30 minutes", "1 hr, 15 min", "2 minutes 30 seconds"; only a smaller unit joins, across
 nothing, "and", "," or "&"), nothing over 72 hours, ranges like "2–3 hours", "overnight" (8–12 hr, shown as "Overnight · about 8 hr") and "until doubled" (about
@@ -283,11 +277,10 @@ No extra capabilities are needed beyond those in `project.yml` (App Group, keych
 
 ## Publishing
 
-See [`APP_STORE.md`](APP_STORE.md) for the App Store checklist, listing text and review notes. The app is iPhone-only, portrait, iOS 18+, and ships with a privacy manifest, [`PRIVACY.md`](AppStore/PRIVACY.md) as its privacy policy, and in-app account deletion.
+The app is iPhone-only, portrait, iOS 18+, and ships with a privacy manifest, [`PRIVACY.md`](AppStore/PRIVACY.md) as its privacy policy, and in-app account deletion.
 
 ## App icon and name
 
-The name is **Spoonmate**. Its icon (a spoon whose bowl is a leaf) is drawn by `tools/generate_icons.py`, which writes both the iPhone icons
-(light, dark and tinted) and the web icons (`static/icon-*.png`, maskable, apple-touch, favicon) so they always match. Change the drawing or
-colours there and run `python3 tools/generate_icons.py`. The web name comes from `APP_NAME` in `app.py` (an admin can override it under
+The name is **Spoonmate**. Its icon (a spoon whose bowl is a leaf) comes in light, dark and tinted versions, and the web icons
+(`static/icon-*.png`, maskable, apple-touch, favicon) match it. The web name comes from `APP_NAME` in `app.py` (an admin can override it under
 Admin → Site settings); the iPhone name is `CFBundleDisplayName` in `project.yml`.
