@@ -217,8 +217,21 @@ The iPhone app works anywhere you can reach the server, but **iOS requires HTTPS
 
 | Variable | Why |
 |:--|:--|
-| `TRUSTED_PROXY=1` | real client IPs behind the proxy, so login rate limiting works |
+| `TRUSTED_PROXY_IPS=172.18.0.0/16` | the proxy's IP or subnet: real client IPs (`X-Forwarded-For`) for login rate limiting, trusted only from these peers |
+| `PUBLIC_URL=https://recipes.example.com` | emailed and shared links always use this address, and requests for any other host name get a 400 |
+| `ALLOWED_HOSTS=192.168.1.20` | optional: other names or IPs you use on the LAN (with `PUBLIC_URL` set) |
 | `COOKIE_SECURE=1` | send session cookies over HTTPS only |
+
+Keep the app off the host's ports so the only way in is through the proxy. With Nginx Proxy Manager:
+
+```bash
+docker network create proxynet
+docker network connect proxynet <npm-container>   # or add the network to NPM's compose
+```
+
+Then put Spoonmate on the same network instead of publishing `8114` (see [`docker-compose.yml`](docker-compose.yml)), and forward the NPM proxy host to `http://recipemanager:5000` (the container name). Find the subnet for `TRUSTED_PROXY_IPS` with `docker network inspect proxynet`.
+
+`TRUSTED_PROXY=1` still works but is deprecated: it trusts forwarded headers from any client, so anyone who can reach the port directly can pick their own IP.
 
 ---
 
@@ -255,8 +268,12 @@ Details, architecture, the offline design and the share extension are documented
 | `SMTP_FROM` | Sender address | none |
 | `SMTP_TLS` | Use TLS/SSL | `true` |
 | `PUID` / `PGID` | User and group the app runs as (the container drops root) | `99` / `100` |
-| `TRUSTED_PROXY` | Set to `1` behind a reverse proxy | unset |
+| `TRUSTED_PROXY_IPS` | Comma-separated IPs/CIDRs of your reverse proxy; `X-Forwarded-For` and `-Proto` are honoured only from these | unset (headers ignored) |
+| `TRUSTED_PROXY` | Deprecated: `1` trusts forwarded headers from any client. Ignored when `TRUSTED_PROXY_IPS` is set | unset |
+| `PUBLIC_URL` | Public origin, e.g. `https://recipes.example.com`. Emailed and shared links use it; other `Host` headers get a 400 | unset (links follow the request) |
+| `ALLOWED_HOSTS` | Extra host names/IPs accepted when `PUBLIC_URL` is set (`localhost` and `127.0.0.1` always are) | unset |
 | `COOKIE_SECURE` | Set to `1` when served over HTTPS | unset |
+| `PANTRY_API_KEY` | Key for the PantryTracker legacy API (`/api/recipes`) | generated in `DATA_DIR/.api_key`, shown to admins at `/api/key` |
 
 ### Data and backups
 

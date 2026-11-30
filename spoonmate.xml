@@ -42,7 +42,11 @@
 
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID to run as (Unraid default 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
 
-  <Config Name="Trusted Proxy" Target="TRUSTED_PROXY" Default="" Mode="" Description="Set to 1 if running behind a reverse proxy (SWAG, NPM, Traefik) so rate limiting sees real client IPs." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Trusted Proxy IPs" Target="TRUSTED_PROXY_IPS" Default="" Mode="" Description="IPs or CIDRs of your reverse proxy (e.g. 172.18.0.0/16), comma-separated. X-Forwarded-For is trusted only from these, so rate limiting sees real client IPs." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Public URL" Target="PUBLIC_URL" Default="" Mode="" Description="Public address, e.g. https://recipes.example.com. Emailed and shared links use it; other host names get a 400 (add LAN names in ALLOWED_HOSTS)." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Trusted Proxy (deprecated)" Target="TRUSTED_PROXY" Default="" Mode="" Description="Deprecated: 1 trusts forwarded headers from any client. Use Trusted Proxy IPs instead." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Secure Cookies" Target="COOKIE_SECURE" Default="" Mode="" Description="Set to 1 when serving over HTTPS to mark session cookies Secure." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>

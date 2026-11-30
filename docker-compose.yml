@@ -2,18 +2,40 @@ services:
   recipemanager:
     image: juzzycooks/recipemanager:latest
     container_name: recipemanager
-    ports:
-      - "8114:5000"
+    # No published port: the app is reached only through Nginx Proxy Manager on the shared
+    # "proxynet" network. One-time setup:
+    #   1. docker network create proxynet
+    #   2. attach NPM to it (docker network connect proxynet <npm container>, or add the
+    #      network to NPM's own compose/template)
+    #   3. in NPM, forward the proxy host to  http://recipemanager:5000
+    # For LAN debugging only, uncomment to reach it directly at http://<server>:8114
+    # (don't forward this port on your router):
+    # ports:
+    #   - "8114:5000"
+    networks:
+      - proxynet
     environment:
       # Run as this user inside the container (Unraid default: 99/100)
       - PUID=99
       - PGID=100
       # Secret key auto-generates if not set
       # - FLASK_SECRET_KEY=your-secret-key
-      # Set to 1 when behind a reverse proxy (enables X-Forwarded-For)
+      # IPs or CIDRs of the reverse proxy, comma-separated. X-Forwarded-For/-Proto are trusted
+      # only from these peers, so login rate limiting sees real client IPs. Use NPM's IP on
+      # proxynet or the whole subnet (docker network inspect proxynet → Subnet).
+      # - TRUSTED_PROXY_IPS=172.18.0.0/16
+      # Deprecated: TRUSTED_PROXY=1 trusts forwarded headers from ANY client. Use TRUSTED_PROXY_IPS.
       # - TRUSTED_PROXY=1
+      # Public address. Emailed and shared links use it, and requests for any other Host get a 400.
+      # - PUBLIC_URL=https://recipes.example.com
+      # Extra host names/IPs allowed when PUBLIC_URL is set (comma-separated), e.g. for LAN access.
+      # localhost and 127.0.0.1 are always allowed (the healthcheck uses them).
+      # - ALLOWED_HOSTS=192.168.1.20,unraid.lan
       # Set to 1 when serving over HTTPS (Secure cookies)
       # - COOKIE_SECURE=1
+      # PantryTracker legacy API key (/api/recipes). If unset, the app generates one in
+      # /app/data/.api_key; an admin can view it at /api/key.
+      # - PANTRY_API_KEY=
       - SMTP_HOST=
       - SMTP_PORT=587
       - SMTP_USER=
@@ -22,7 +44,10 @@ services:
       - SMTP_TLS=true
     volumes:
       - /mnt/user/appdata/RecipeManager:/app/data
-    network_mode: bridge
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+
+networks:
+  proxynet:
+    external: true

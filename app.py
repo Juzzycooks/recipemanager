@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import secrets
 from contextlib import contextmanager
@@ -28,6 +29,61 @@ def _startup_lock(data_dir):
             yield
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
+
+
+class TrustedProxyFix:
+    """Apply ProxyFix (X-Forwarded-For and -Proto, one hop) only to requests whose peer address
+    is in `networks`; any other request keeps its real peer address and scheme.
+    `networks=None` trusts every peer (the deprecated TRUSTED_PROXY=1 behaviour)."""
+
+    def __init__(self, wsgi_app, networks):
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        self.wsgi_app = wsgi_app
+        self.networks = networks
+        self.proxied = ProxyFix(wsgi_app, x_for=1, x_proto=1, x_host=0)
+
+    def is_trusted(self, remote_addr):
+        if self.networks is None:
+            return True
+        try:
+            ip = ipaddress.ip_address((remote_addr or "").split("%", 1)[0])
+        except ValueError:
+            return False
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return any(ip in net for net in self.networks)
+
+    def __call__(self, environ, start_response):
+        if self.is_trusted(environ.get("REMOTE_ADDR")):
+            return self.proxied(environ, start_response)
+        return self.wsgi_app(environ, start_response)
+
+
+def _trusted_proxy_networks(logger):
+    """Proxy trust from the env as (enabled, networks); networks None means any peer."""
+    raw = os.environ.get("TRUSTED_PROXY_IPS", "").strip()
+    legacy = os.environ.get("TRUSTED_PROXY", "").lower() in ("1", "true", "yes")
+    if raw:
+        networks = []
+        for item in raw.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                logger.warning("TRUSTED_PROXY_IPS: ignoring %r (not an IP address or CIDR)", item)
+        if not networks:
+            logger.warning("TRUSTED_PROXY_IPS has no valid entries; forwarded headers will be ignored")
+            return False, []
+        if legacy:
+            logger.warning("TRUSTED_PROXY is ignored because TRUSTED_PROXY_IPS is set")
+        return True, networks
+    if legacy:
+        logger.warning("TRUSTED_PROXY=1 trusts X-Forwarded-For from any client and is deprecated. "
+                       "Set TRUSTED_PROXY_IPS to your reverse proxy's IP or subnet instead.")
+        return True, None
+    return False, []
 
 
 def create_app():
@@ -61,12 +117,12 @@ def create_app():
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 MB (backup imports)
 
     # ── Reverse proxy support (opt-in) ──
-    # Set TRUSTED_PROXY=1 when running behind a reverse proxy so
-    # request.remote_addr reflects the real client IP (X-Forwarded-For).
-    if os.environ.get("TRUSTED_PROXY", "").lower() in ("1", "true", "yes"):
-        from werkzeug.middleware.proxy_fix import ProxyFix
-        # x_host=0: NPM passes a client-supplied X-Forwarded-Host through untouched.
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)
+    # TRUSTED_PROXY_IPS: comma-separated IPs/CIDRs of the reverse proxy (e.g. NPM on the shared
+    # Docker network). X-Forwarded-For/-Proto are honoured only from those peers, so a client that
+    # reaches the app directly can't pick its own IP. X-Forwarded-Host is never trusted.
+    trust_proxy, proxy_networks = _trusted_proxy_networks(app.logger)
+    if trust_proxy:
+        app.wsgi_app = TrustedProxyFix(app.wsgi_app, proxy_networks)
 
     # ── Public URL (recommended when exposed) ──
     # PUBLIC_URL=https://recipes.example.com pins emailed and shared links to that origin and
