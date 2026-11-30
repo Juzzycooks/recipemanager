@@ -9,19 +9,28 @@ struct AdminSettingsView: View {
     @State private var loaded = false
     @State private var isSaving = false
     @State private var error: String?
+    /// The server's 403 `mfa_enrolment_required` message: this admin has to turn on two-step sign-in first.
+    @State private var enrolmentRequired: String?
+    /// Why "Require two-step sign-in for admins" couldn't be turned on.
+    @State private var requireProblem: String?
 
     var body: some View {
         Form {
-            Section("Site") {
-                TextField("Site name", text: $settings.siteName)
-                Toggle("Show author on public pages", isOn: $settings.publicShowAuthor)
-            }
-            Section {
-                TextField("Store name", text: $settings.storeName)
-                TextField("Search link", text: $settings.storeSearchUrl).keyboardType(.URL)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            } header: { Text("Shopping list store") } footer: {
-                Text("The link needs http:// or https:// and {q} where the item name goes, for example https://store.example/search?q={q}. Leave it empty to hide the search links.")
+            if let enrolmentRequired {
+                MFAEnrolmentNotice(message: enrolmentRequired)
+            } else {
+                Section("Site") {
+                    TextField("Site name", text: $settings.siteName)
+                    Toggle("Show author on public pages", isOn: $settings.publicShowAuthor)
+                }
+                if settings.requireAdminMfa != nil { securitySection }
+                Section {
+                    TextField("Store name", text: $settings.storeName)
+                    TextField("Search link", text: $settings.storeSearchUrl).keyboardType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: { Text("Shopping list store") } footer: {
+                    Text("The link needs http:// or https:// and {q} where the item name goes, for example https://store.example/search?q={q}. Leave it empty to hide the search links.")
+                }
             }
         }
         .appBackground()
@@ -31,13 +40,34 @@ struct AdminSettingsView: View {
                 if isSaving { ProgressView() } else { Button("Save") { Task { await save() } }.disabled(!loaded) }
             }
         }
-        .task {
-            do {
-                settings = try await session.run { try await $0.get("/admin/settings") }
-                loaded = true
-            } catch { self.error = error.localizedDescription }
-        }
+        .task(id: session.user?.mfaEnabled) { await load() }   // again after turning on two-step sign-in from the notice
         .errorAlert($error)
+    }
+
+    private var securitySection: some View {
+        Section {
+            Toggle("Require two-step sign-in for admins", isOn: Binding(
+                get: { settings.requireAdminMfa ?? false },
+                set: { settings.requireAdminMfa = $0; requireProblem = nil }))
+                .accessibilityIdentifier("admin.requireMfa")
+            if let requireProblem {
+                Text(requireProblem).font(.footnote).foregroundStyle(AppColors.danger)
+                NavigationLink { MFASettingsView() } label: { Text("Set up two-step sign-in") }
+            }
+        } header: { Text("Security") } footer: {
+            Text("Admins without it can't use admin screens until they turn it on from their profile. Turn it on for your own account first.")
+        }
+    }
+
+    private func load() async {
+        do {
+            settings = try await session.run { try await $0.get("/admin/settings") }
+            enrolmentRequired = nil
+            loaded = true
+        } catch let e as APIError where e.code == "mfa_enrolment_required" {
+            enrolmentRequired = e.localizedDescription
+            loaded = false
+        } catch { self.error = error.localizedDescription }
     }
 
     private func save() async {
@@ -46,8 +76,31 @@ struct AdminSettingsView: View {
         let body = settings
         do {
             settings = try await session.run { try await $0.send("PATCH", "/admin/settings", body: body) }
+            requireProblem = nil
             app.say("Settings saved.")
+        } catch let e as APIError where e.code == "mfa_enrolment_required" {
+            enrolmentRequired = e.localizedDescription
+            loaded = false
+        } catch let APIError.server(422, _, message) where body.requireAdminMfa == true && session.user?.mfaEnabled != true {
+            // "Turn on two-step sign-in for your own account first." Nothing was saved.
+            requireProblem = message
+            settings.requireAdminMfa = false
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Shown on admin screens when the site requires admins to use two-step sign-in and this admin doesn't yet.
+struct MFAEnrolmentNotice: View {
+    let message: String
+
+    var body: some View {
+        Section {
+            Label {
+                Text(message).foregroundStyle(AppColors.textPrimary).fixedSize(horizontal: false, vertical: true)
+            } icon: { Image(systemName: "lock.shield").foregroundStyle(AppColors.primary) }
+            NavigationLink { MFASettingsView() } label: { Text("Set up two-step sign-in").fontWeight(.semibold) }
+                .accessibilityIdentifier("admin.mfaEnrol")
+        } footer: { Text("Then come back here.") }
     }
 }
 
@@ -60,9 +113,12 @@ struct AdminUsersView: View {
     @State private var showingAdd = false
     @State private var pendingDelete: User?
     @State private var error: String?
+    /// The server's 403 `mfa_enrolment_required` message: this admin has to turn on two-step sign-in first.
+    @State private var enrolmentRequired: String?
 
     var body: some View {
         List {
+            if let enrolmentRequired { MFAEnrolmentNotice(message: enrolmentRequired) }
             ForEach(users) { user in
                 Button { editing = user } label: {
                     HStack {
@@ -86,8 +142,12 @@ struct AdminUsersView: View {
         }
         .appBackground()
         .navigationTitle("Users")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add user", systemImage: "plus") { showingAdd = true } } }
-        .task { await load() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add user", systemImage: "plus") { showingAdd = true }.disabled(enrolmentRequired != nil)
+            }
+        }
+        .task(id: session.user?.mfaEnabled) { await load() }   // again after turning on two-step sign-in from the notice
         .refreshable { await load() }
         .sheet(isPresented: $showingAdd) { AddUserSheet { await load() } }
         .sheet(item: $editing) { user in EditUserSheet(user: user, isSelf: user.id == session.user?.id) { await load() } }
@@ -99,8 +159,14 @@ struct AdminUsersView: View {
     }
 
     private func load() async {
-        do { let result: ItemList<User> = try await session.run { try await $0.get("/admin/users") }; users = result.items }
-        catch { self.error = error.localizedDescription }
+        do {
+            let result: ItemList<User> = try await session.run { try await $0.get("/admin/users") }
+            users = result.items
+            enrolmentRequired = nil
+        } catch let e as APIError where e.code == "mfa_enrolment_required" {
+            enrolmentRequired = e.localizedDescription
+            users = []
+        } catch { self.error = error.localizedDescription }
     }
 
     private func delete(_ user: User) async {
@@ -200,6 +266,7 @@ private struct EditUserSheet: View {
                 Section {
                     SecureField("New password (optional)", text: $newPassword)
                 } header: { Text("Reset password") } footer: { Text("At least 8 characters with letters and numbers. They'll be signed out of their other devices.") }
+                if let mfa = user.mfaEnabled { twoStepSection(on: mfa) }
             }
             .appBackground()
             .navigationTitle("Edit User").navigationBarTitleDisplayMode(.inline)
@@ -213,6 +280,23 @@ private struct EditUserSheet: View {
             .errorAlert($error)
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// Status only: resetting someone's two-step sign-in is a website action (`/admin/users/<id>/reset-mfa`, which
+    /// asks for the admin's own code or password); `/api/v1` has no endpoint for it yet.
+    private func twoStepSection(on: Bool) -> some View {
+        Section {
+            LabeledContent("Status", value: on ? "On" : "Off")
+            if on, !isSelf, let page = session.baseURL?.appending(path: "admin/users/\(user.id)/edit") {
+                Link(destination: page) { Label("Reset on the website", systemImage: "safari") }
+            }
+        } header: { Text("Two-step sign-in") } footer: {
+            if isSelf {
+                Text("Change your own on Profile → Two-step sign-in.")
+            } else if on {
+                Text("If they've lost their phone and their recovery codes, an admin can reset it on the website. It asks for your own code, or your password if you don't use two-step sign-in. They're signed out and can set it up again.")
+            }
+        }
     }
 
     private func save() async {

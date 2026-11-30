@@ -699,6 +699,63 @@ struct DeviceToken: Decodable, Sendable, Identifiable {
     let current: Bool
 }
 
+// MARK: Two-step sign-in
+
+/// `GET /me/mfa`.
+struct MFAStatus: Decodable, Sendable, Hashable {
+    var enabled: Bool
+    var enabledAt: Date?
+    var recoveryCodesLeft: Int
+}
+
+/// `POST /me/mfa/setup`: a new secret to add to an authenticator app. Nothing changes until it's confirmed with a code.
+struct MFASetup: Decodable, Sendable, Hashable {
+    let secret: String
+    let otpauthUri: String
+
+    var url: URL? { URL(string: otpauthUri) }
+
+    /// The base32 secret in groups of four, easier to read and type into an authenticator app by hand.
+    var groupedSecret: String {
+        var groups: [String] = []
+        var rest = Substring(secret)
+        while !rest.isEmpty { groups.append(String(rest.prefix(4))); rest = rest.dropFirst(4) }
+        return groups.joined(separator: " ")
+    }
+}
+
+/// `POST /me/mfa/enable` (`user` comes with it) and `POST /me/mfa/recovery-codes`. Shown once.
+struct MFARecoveryCodes: Decodable, Sendable {
+    let recoveryCodes: [String]
+    var user: User?
+}
+
+/// The 6-digit code from an authenticator app, digits only (autofill and pasting can bring spaces).
+enum MFACode {
+    static func digits(_ text: String) -> String { String(text.filter { $0.isASCII && $0.isNumber }) }
+
+    /// What to send as `code` where a recovery code is also accepted: a 6-digit code (spaces allowed) as its digits,
+    /// anything else trimmed as typed (the server ignores a recovery code's case, spaces and dashes).
+    static func normalised(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = digits(trimmed)
+        return digits.count == 6 && trimmed.allSatisfy({ $0.isNumber || $0 == " " }) ? digits : trimmed
+    }
+}
+
+/// `POST /me/mfa/enable`.
+struct MFAEnableRequest: Encodable, Sendable {
+    let code: String
+    init(code: String) { self.code = MFACode.digits(code) }
+}
+
+/// `DELETE /me/mfa` and `POST /me/mfa/recovery-codes`: the password and a code.
+struct MFAConfirmRequest: Encodable, Sendable {
+    let password: String
+    let code: String
+    init(password: String, code: String) { self.password = password; self.code = MFACode.normalised(code) }
+}
+
 // MARK: Admin
 
 struct AdminSettings: Codable, Sendable, Hashable {
@@ -707,6 +764,8 @@ struct AdminSettings: Codable, Sendable, Hashable {
     var publicShowAuthor = false
     var storeName = ""
     var storeSearchUrl = ""
+    /// Admins must use two-step sign-in (missing from servers older than the feature; left out of the PATCH when nil).
+    var requireAdminMfa: Bool?
 }
 
 struct NewUserResult: Decodable, Sendable {

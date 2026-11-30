@@ -77,6 +77,9 @@ final class Session {
         if let fresh: User = try? await run({ try await $0.get("/me") }) { user = fresh }
     }
 
+    /// Two-step sign-in was turned on or off from this device; `refreshUser()` confirms it with the server.
+    func setMFAEnabled(_ on: Bool) { user?.mfaEnabled = on }
+
     func imageURL(_ path: String) -> URL? { client?.resolve(path) }
 
     // MARK: Sign in / out

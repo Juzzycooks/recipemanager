@@ -296,3 +296,74 @@ struct TwoStepSignInTests {
         #expect(old.mfaEnabled == nil)
     }
 }
+
+/// Managing two-step sign-in while signed in: the /me/mfa payloads, request bodies and the errors that must stay inline.
+struct TwoStepSettingsTests {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try APIClient.decoder.decode(T.self, from: Data(json.utf8))
+    }
+
+    private func json(_ body: some Encodable) throws -> [String: String] {
+        let data = try APIClient.encoder.encode(body)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+    }
+
+    private func envelope(_ code: String, _ message: String = "Nope.") -> Data {
+        Data(#"{"error":{"code":"\#(code)","message":"\#(message)"}}"#.utf8)
+    }
+
+    @Test func statusDecodesOnAndOff() throws {
+        let on = try decode(MFAStatus.self, #"{"enabled":true,"enabled_at":"2026-11-30T01:02:03.123456+00:00","recovery_codes_left":7}"#)
+        #expect(on.enabled && on.recoveryCodesLeft == 7)
+        #expect(on.enabledAt != nil)
+        let off = try decode(MFAStatus.self, #"{"enabled":false,"enabled_at":null,"recovery_codes_left":0}"#)
+        #expect(!off.enabled && off.enabledAt == nil && off.recoveryCodesLeft == 0)
+    }
+
+    @Test func setupDecodesAndGroupsTheSecret() throws {
+        let setup = try decode(MFASetup.self,
+                               #"{"secret":"JBSWY3DPEHPK3PXPJBSWY3DPEH","otpauth_uri":"otpauth://totp/Spoonmate:chef?secret=JBSWY3DPEHPK3PXPJBSWY3DPEH&issuer=Spoonmate"}"#)
+        #expect(setup.groupedSecret == "JBSW Y3DP EHPK 3PXP JBSW Y3DP EH")
+        #expect(setup.url?.scheme == "otpauth")
+        #expect(QRCode.image(for: setup.otpauthUri) != nil)
+    }
+
+    @Test func recoveryCodesDecodeWithAndWithoutTheUser() throws {
+        let enabled = try decode(MFARecoveryCodes.self,
+                                 #"{"recovery_codes":["abcd-efgh-jkmn","pqrs-tuvw-xyz2"],"user":{"id":1,"username":"chef","mfa_enabled":true}}"#)
+        #expect(enabled.recoveryCodes == ["abcd-efgh-jkmn", "pqrs-tuvw-xyz2"])
+        #expect(enabled.user?.mfaEnabled == true)
+        let replaced = try decode(MFARecoveryCodes.self, #"{"recovery_codes":["abcd-efgh-jkmn"]}"#)
+        #expect(replaced.recoveryCodes.count == 1 && replaced.user == nil)
+    }
+
+    @Test func requestBodiesNormaliseTheCode() throws {
+        #expect(try json(MFAEnableRequest(code: " 123 456 ")) == ["code": "123456"])
+        #expect(try json(MFAConfirmRequest(password: "pw", code: "123 456")) == ["password": "pw", "code": "123456"])
+        // Turning off also takes a recovery code, sent as typed (the server ignores case, spaces and dashes).
+        #expect(try json(MFAConfirmRequest(password: "pw", code: " ABCD-efgh-jkmn\n")) == ["password": "pw", "code": "ABCD-efgh-jkmn"])
+    }
+
+    @Test func adminSettingsLeaveRequireMfaOutUntilKnown() throws {
+        let old = try decode(AdminSettings.self, #"{"site_name":"S","logo_url":"","public_show_author":false,"store_name":"","store_search_url":""}"#)
+        #expect(old.requireAdminMfa == nil)
+        let oldBody = try JSONSerialization.jsonObject(with: APIClient.encoder.encode(old)) as? [String: Any]
+        #expect(oldBody?["require_admin_mfa"] == nil)   // an older server never gets the field
+        var new = try decode(AdminSettings.self, #"{"site_name":"S","logo_url":"","public_show_author":false,"require_admin_mfa":false,"store_name":"","store_search_url":""}"#)
+        #expect(new.requireAdminMfa == false)
+        new.requireAdminMfa = true
+        let body = try JSONSerialization.jsonObject(with: APIClient.encoder.encode(new)) as? [String: Any]
+        #expect(body?["require_admin_mfa"] as? Bool == true)
+    }
+
+    @Test func signedInMfaErrorsStayInlineNotSignOuts() {
+        for (status, code) in [(403, "invalid_mfa_code"), (403, "invalid_credentials"), (403, "mfa_enrolment_required"),
+                               (422, "validation"), (429, "rate_limited"), (409, "conflict")] {
+            let error = APIClient.error(status: status, body: envelope(code, "Try again."))
+            guard case .server(status, code, "Try again.") = error else {
+                Issue.record("\(status) \(code) should be a server error, got \(error)"); continue
+            }
+            #expect(error.localizedDescription == "Try again.")
+        }
+    }
+}
