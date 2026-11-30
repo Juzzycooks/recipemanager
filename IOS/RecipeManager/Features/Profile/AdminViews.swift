@@ -250,6 +250,13 @@ private struct EditUserSheet: View {
     @State private var newPassword = ""
     @State private var isSaving = false
     @State private var error: String?
+    /// Their two-step sign-in status, updated after a reset (nil: the server predates two-step sign-in).
+    @State private var mfaOn: Bool?
+    @State private var confirmingReset = false
+    @State private var resetConfirm = ""
+    @State private var isResetting = false
+    /// Why the reset didn't happen (wrong code or password, too many tries), shown under the button.
+    @State private var resetProblem: String?
 
     private struct Payload: Encodable, Sendable {
         let username: String; let email: String; let isAdmin: Bool; let newPassword: String?
@@ -266,7 +273,7 @@ private struct EditUserSheet: View {
                 Section {
                     SecureField("New password (optional)", text: $newPassword)
                 } header: { Text("Reset password") } footer: { Text("At least 8 characters with letters and numbers. They'll be signed out of their other devices.") }
-                if let mfa = user.mfaEnabled { twoStepSection(on: mfa) }
+                if let mfaOn { twoStepSection(on: mfaOn) }
             }
             .appBackground()
             .navigationTitle("Edit User").navigationBarTitleDisplayMode(.inline)
@@ -276,26 +283,77 @@ private struct EditUserSheet: View {
                     Button("Save") { Task { await save() } }.disabled(isSaving || username.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .onAppear { username = user.username; email = user.email ?? ""; isAdmin = user.isAdmin == true }
+            .onAppear { username = user.username; email = user.email ?? ""; isAdmin = user.isAdmin == true; mfaOn = user.mfaEnabled }
+            .alert("Reset two-step sign-in for \(user.username)?", isPresented: $confirmingReset) {
+                if adminUsesMFA {
+                    TextField("Your 6-digit code", text: $resetConfirm)
+                        .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                } else {
+                    SecureField("Your password", text: $resetConfirm)
+                }
+                Button("Reset", role: .destructive) { Task { await resetMFA() } }
+                Button("Cancel", role: .cancel) { resetConfirm = "" }
+            } message: {
+                Text(adminUsesMFA
+                     ? "They're signed out everywhere and can set it up again. Enter the code from your own authenticator app."
+                     : "They're signed out everywhere and can set it up again. Enter your own password.")
+            }
             .errorAlert($error)
         }
         .presentationDetents([.medium, .large])
     }
 
-    /// Status only: resetting someone's two-step sign-in is a website action (`/admin/users/<id>/reset-mfa`, which
-    /// asks for the admin's own code or password); `/api/v1` has no endpoint for it yet.
+    private var adminUsesMFA: Bool { session.user?.mfaEnabled == true }
+
     private func twoStepSection(on: Bool) -> some View {
         Section {
             LabeledContent("Status", value: on ? "On" : "Off")
-            if on, !isSelf, let page = session.baseURL?.appending(path: "admin/users/\(user.id)/edit") {
-                Link(destination: page) { Label("Reset on the website", systemImage: "safari") }
+            if on, !isSelf {
+                Button(role: .destructive) {
+                    resetProblem = nil; resetConfirm = ""; confirmingReset = true
+                } label: {
+                    HStack {
+                        Text("Reset two-step sign-in")
+                        if isResetting { Spacer(); ProgressView() }
+                    }
+                }
+                .foregroundStyle(AppColors.danger)
+                .disabled(isResetting)
+                .accessibilityIdentifier("admin.resetMfa")
+                if let resetProblem {
+                    Text(resetProblem).font(.footnote).foregroundStyle(AppColors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } header: { Text("Two-step sign-in") } footer: {
             if isSelf {
                 Text("Change your own on Profile → Two-step sign-in.")
             } else if on {
-                Text("If they've lost their phone and their recovery codes, an admin can reset it on the website. It asks for your own code, or your password if you don't use two-step sign-in. They're signed out and can set it up again.")
+                Text("If they've lost their phone and their recovery codes, reset it. It asks for your own code, or your password if you don't use two-step sign-in. They're signed out and can set it up again.")
             }
+        }
+    }
+
+    private func resetMFA() async {
+        let body = AdminMFAResetRequest(adminUsesMFA: adminUsesMFA, confirm: resetConfirm)
+        resetConfirm = ""
+        isResetting = true
+        defer { isResetting = false }
+        let id = user.id
+        do {
+            let updated: User = try await session.run { try await $0.send("POST", "/admin/users/\(id)/mfa/reset", body: body) }
+            mfaOn = updated.mfaEnabled ?? false
+            resetProblem = nil
+            await onSaved()
+        } catch let APIError.server(status, _, _) where status == 404 || status == 405 {
+            // The user was deleted meanwhile, or the server predates this endpoint (it answers 404 for both).
+            resetProblem = "Couldn't reset it here. If the user still exists, the server may be too old: update it, or reset it on the website."
+            await onSaved()
+        } catch let e as APIError where e.isOffline {
+            self.error = e.localizedDescription
+        } catch {
+            // 403 invalid_mfa_code / invalid_credentials, 429 rate_limited, 422: shown inline, never a sign-out.
+            resetProblem = error.localizedDescription
         }
     }
 

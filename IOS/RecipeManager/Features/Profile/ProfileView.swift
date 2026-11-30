@@ -36,6 +36,7 @@ struct ProfileView: View {
                 }
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: Spacing.xs, leading: 0, bottom: Spacing.xs, trailing: 0))
+                if session.user?.mustChangePassword == true { changePasswordPrompt }
                 Section("Kitchen") {
                     NavigationLink(value: AppRoute.cookLog) { Label("Cook history", systemImage: "fork.knife") }
                     NavigationLink(value: AppRoute.household) { Label("Household", systemImage: "person.2") }
@@ -72,6 +73,22 @@ struct ProfileView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { StatusStack() }
+    }
+
+    /// An admin set this account's password (a new account, or a reset): ask the user to choose their own.
+    private var changePasswordPrompt: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Label("Choose your own password", systemImage: "key.fill")
+                    .font(.headline).foregroundStyle(AppColors.textPrimary)
+                Text("An admin set your current password. Change it to one only you know.")
+                    .font(.subheadline).foregroundStyle(AppColors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, Spacing.xs)
+            Button { showingAccount = true } label: { Text("Change password").fontWeight(.semibold) }
+                .accessibilityIdentifier("profile.mustChangePassword")
+        }
     }
 
     private var header: some View {
@@ -128,6 +145,10 @@ struct AccountSheet: View {
                     Button("Save email") { Task { await saveEmail() } }
                 }
                 Section {
+                    if session.user?.mustChangePassword == true {
+                        Text("An admin set your current password. Enter it, then choose a new one.")
+                            .font(.subheadline).foregroundStyle(AppColors.danger)
+                    }
                     SecureField("Current password", text: $current)
                     SecureField("New password", text: $new)
                     Button("Change password") { Task { await changePassword() } }.disabled(current.isEmpty || new.isEmpty)
@@ -181,6 +202,7 @@ struct AccountSheet: View {
         do {
             try await session.run { try await $0.send("POST", "/me/password", body: body) }
             current = ""; new = ""; message = "Password changed."
+            session.passwordChanged()
         } catch { self.error = error.localizedDescription }
     }
 }

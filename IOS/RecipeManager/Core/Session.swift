@@ -80,6 +80,9 @@ final class Session {
     /// Two-step sign-in was turned on or off from this device; `refreshUser()` confirms it with the server.
     func setMFAEnabled(_ on: Bool) { user?.mfaEnabled = on }
 
+    /// The password was just changed from this device, so the server has cleared `must_change_password`.
+    func passwordChanged() { user?.mustChangePassword = false }
+
     func imageURL(_ path: String) -> URL? { client?.resolve(path) }
 
     // MARK: Sign in / out

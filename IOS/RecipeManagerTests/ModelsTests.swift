@@ -356,6 +356,28 @@ struct TwoStepSettingsTests {
         #expect(body?["require_admin_mfa"] as? Bool == true)
     }
 
+    @Test func adminResetBodySendsCodeOrPasswordNotBoth() throws {
+        #expect(try json(AdminMFAResetRequest(adminUsesMFA: true, confirm: " 123 456 ")) == ["code": "123456"])
+        #expect(try json(AdminMFAResetRequest(adminUsesMFA: false, confirm: "hunter2 pw")) == ["password": "hunter2 pw"])
+    }
+
+    @Test func adminUserListCarriesMfaAndPasswordFlags() throws {
+        let list = try decode(ItemList<User>.self, #"""
+        {"items":[{"id":2,"username":"sam","email":"","is_admin":false,"mfa_enabled":true,"must_change_password":true,"created_at":"2026-11-30T01:02:03+00:00"},
+                  {"id":3,"username":"old"}]}
+        """#)
+        #expect(list.items[0].mfaEnabled == true && list.items[0].mustChangePassword == true)
+        #expect(list.items[1].mfaEnabled == nil && list.items[1].mustChangePassword == nil)
+    }
+
+    @Test func loginAndMeCarryMustChangePassword() throws {
+        let login = try decode(LoginResponse.self,
+                               #"{"token":"t","user":{"id":1,"username":"chef","mfa_enabled":false,"must_change_password":true}}"#)
+        #expect(login.user.mustChangePassword == true)
+        let me = try decode(User.self, #"{"id":1,"username":"chef","must_change_password":false}"#)
+        #expect(me.mustChangePassword == false)
+    }
+
     @Test func signedInMfaErrorsStayInlineNotSignOuts() {
         for (status, code) in [(403, "invalid_mfa_code"), (403, "invalid_credentials"), (403, "mfa_enrolment_required"),
                                (422, "validation"), (429, "rate_limited"), (409, "conflict")] {

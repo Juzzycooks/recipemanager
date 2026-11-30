@@ -10,6 +10,8 @@ struct User: Codable, Sendable, Identifiable, Hashable {
     var createdAt: Date?
     /// Two-step sign-in is on (missing from servers older than the feature).
     var mfaEnabled: Bool?
+    /// An admin created the account or set its password, so the user should choose their own (missing from older servers).
+    var mustChangePassword: Bool?
 }
 
 struct Category: Codable, Sendable, Identifiable, Hashable {
@@ -757,6 +759,16 @@ struct MFAConfirmRequest: Encodable, Sendable {
 }
 
 // MARK: Admin
+
+/// `POST /admin/users/{id}/mfa/reset`: the admin's own authenticator code (digits only, no recovery codes) when they
+/// use two-step sign-in, otherwise their password. The other field is left out.
+struct AdminMFAResetRequest: Encodable, Sendable {
+    var code: String?
+    var password: String?
+    init(adminUsesMFA: Bool, confirm: String) {
+        if adminUsesMFA { code = MFACode.digits(confirm) } else { password = confirm }
+    }
+}
 
 struct AdminSettings: Codable, Sendable, Hashable {
     var siteName = ""
