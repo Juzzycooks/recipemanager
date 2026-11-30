@@ -234,3 +234,65 @@ struct UnitConversionTests {
         #expect(UnitConversion.convert("1 lb beef", to: .original) == "1 lb beef")
     }
 }
+
+/// Two-step sign-in: the login body and the 401s the server answers a sign-in with (see API.md).
+struct TwoStepSignInTests {
+    private func json(_ body: LoginRequest) throws -> [String: String] {
+        let data = try APIClient.encoder.encode(body)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+    }
+
+    private func envelope(_ code: String, _ message: String = "Nope.") -> Data {
+        Data(#"{"error":{"code":"\#(code)","message":"\#(message)"}}"#.utf8)
+    }
+
+    @Test func passwordOnlyBodyLeavesTheCodesOut() throws {
+        let body = try json(LoginRequest(username: "chef", password: "pw"))
+        #expect(body == ["username": "chef", "password": "pw", "device_name": "iOS app"])
+    }
+
+    @Test func bodyCarriesTheAuthenticatorCode() throws {
+        let body = try json(LoginRequest(username: "chef", password: "pw", otp: "123 456"))
+        #expect(body["otp"] == "123456")
+        #expect(body["recovery_code"] == nil)
+        #expect(body["device_name"] == "iOS app")
+    }
+
+    @Test func bodyCarriesTheRecoveryCodeAsTypedButTrimmed() throws {
+        let body = try json(LoginRequest(username: "chef", password: "pw", recoveryCode: "  abcd-efgh \n"))
+        #expect(body["recovery_code"] == "abcd-efgh")
+        #expect(body["otp"] == nil)
+        let blank = try json(LoginRequest(username: "chef", password: "pw", otp: "", recoveryCode: "   "))
+        #expect(blank["otp"] == nil && blank["recovery_code"] == nil)
+    }
+
+    @Test func mfaRequiredReachesTheSignInScreen() {
+        let error = APIClient.error(status: 401, body: envelope("mfa_required", "Enter your code."))
+        guard case .server(401, "mfa_required", "Enter your code.") = error else {
+            Issue.record("Expected mfa_required, got \(error)"); return
+        }
+        #expect(error.code == "mfa_required")
+    }
+
+    @Test func invalidCodeWrongPasswordAndRateLimitAreNotSignOuts() {
+        #expect(APIClient.error(status: 401, body: envelope("invalid_mfa_code")).code == "invalid_mfa_code")
+        #expect(APIClient.error(status: 401, body: envelope("invalid_credentials")).code == "invalid_credentials")
+        #expect(APIClient.error(status: 429, body: envelope("rate_limited")).code == "rate_limited")
+    }
+
+    @Test func anyOther401MeansSignedOut() {
+        // An expired or revoked token (password reset, two-step turned on): the app returns to sign-in.
+        for body in [envelope("unauthorized"), envelope("token_expired"), Data()] {
+            guard case .unauthorized = APIClient.error(status: 401, body: body) else {
+                Issue.record("A plain 401 should sign out"); continue
+            }
+        }
+    }
+
+    @Test func userDecodesWithAndWithoutTheMfaFlag() throws {
+        let on = try APIClient.decoder.decode(User.self, from: Data(#"{"id":1,"username":"chef","mfa_enabled":true}"#.utf8))
+        #expect(on.mfaEnabled == true)
+        let old = try APIClient.decoder.decode(User.self, from: Data(#"{"id":1,"username":"chef"}"#.utf8))
+        #expect(old.mfaEnabled == nil)
+    }
+}

@@ -8,6 +8,8 @@ struct User: Codable, Sendable, Identifiable, Hashable {
     var email: String?
     var isAdmin: Bool?
     var createdAt: Date?
+    /// Two-step sign-in is on (missing from servers older than the feature).
+    var mfaEnabled: Bool?
 }
 
 struct Category: Codable, Sendable, Identifiable, Hashable {

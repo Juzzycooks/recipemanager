@@ -19,6 +19,12 @@ enum APIError: LocalizedError {
         }
     }
 
+    /// The server's error code (`mfa_required`, `rate_limited`, ...), if it sent one.
+    var code: String? {
+        if case .server(_, let code, _) = self { return code }
+        return nil
+    }
+
     var errorDescription: String? {
         switch self {
         case .unauthorized: "You've been signed out. Sign in again."
@@ -190,13 +196,21 @@ struct APIClient: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidServer }
         await cache?.reachability(true)
-        guard (200..<300).contains(http.statusCode) else {
-            let env = try? Self.decoder.decode(Envelope.self, from: data)
-            if http.statusCode == 401, env?.error.code != "invalid_credentials" { throw APIError.unauthorized }
-            throw APIError.server(status: http.statusCode, code: env?.error.code ?? "error",
-                                  message: env?.error.message ?? "The server answered with an error (\(http.statusCode)).")
-        }
+        guard (200..<300).contains(http.statusCode) else { throw Self.error(status: http.statusCode, body: data) }
         return data
+    }
+
+    /// 401s that answer a sign-in attempt rather than meaning the token is gone: they reach the sign-in screen
+    /// instead of signing the user out.
+    static let signInCodes: Set<String> = ["invalid_credentials", "mfa_required", "invalid_mfa_code"]
+
+    /// The error for a non-2xx response. Any other 401 means the token is no longer valid (expired, revoked by a
+    /// password reset or by turning on two-step sign-in, or signed out elsewhere); `Session.run` treats it as signed out.
+    static func error(status: Int, body: Data) -> APIError {
+        let env = try? decoder.decode(Envelope.self, from: body)
+        if status == 401, !signInCodes.contains(env?.error.code ?? "") { return .unauthorized }
+        return .server(status: status, code: env?.error.code ?? "error",
+                       message: env?.error.message ?? "The server answered with an error (\(status)).")
     }
 
     private static func isTransient(_ error: URLError) -> Bool {

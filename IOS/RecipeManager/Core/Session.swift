@@ -1,6 +1,25 @@
 import Foundation
 import Observation
 
+/// The body of `POST /auth/login`, snake_cased by `APIClient.encoder`. Empty or nil codes are left out.
+/// The 6-digit code keeps only its digits; a recovery code is sent as typed, trimmed (the server ignores dashes and spaces).
+struct LoginRequest: Encodable, Sendable {
+    let username: String
+    let password: String
+    var deviceName = "iOS app"
+    var otp: String?
+    var recoveryCode: String?
+
+    init(username: String, password: String, otp: String? = nil, recoveryCode: String? = nil) {
+        self.username = username
+        self.password = password
+        let digits = otp.map { String($0.filter { $0.isASCII && $0.isNumber }) }
+        self.otp = digits?.isEmpty == false ? digits : nil
+        let recovery = recoveryCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.recoveryCode = recovery?.isEmpty == false ? recovery : nil
+    }
+}
+
 /// Who is signed in, and the client to talk to the server with. Injected into the environment.
 @MainActor @Observable
 final class Session {
@@ -71,13 +90,13 @@ final class Session {
         return url
     }
 
-    func signIn(server: String, username: String, password: String) async throws {
+    /// Signs in. With two-step sign-in on, a try without a code fails with `mfa_required`; the sign-in screen keeps the
+    /// password in memory and calls again with `otp` or `recoveryCode`. Nothing here stores the password.
+    func signIn(server: String, username: String, password: String, otp: String? = nil, recoveryCode: String? = nil) async throws {
         guard let url = Self.normalise(server: server) else { throw APIError.invalidServer }
         let anonymous = APIClient(baseURL: url, token: nil)
-        struct Body: Encodable, Sendable { let username: String; let password: String; let deviceName: String }
-        let device = "iOS app"
-        let response: LoginResponse = try await anonymous.send("POST", "/auth/login",
-                                                              body: Body(username: username, password: password, deviceName: device))
+        let body = LoginRequest(username: username, password: password, otp: otp, recoveryCode: recoveryCode)
+        let response: LoginResponse = try await anonymous.send("POST", "/auth/login", body: body)
         CredentialStore.write(Credentials(server: url.absoluteString, token: response.token))
         defaults.set(url.absoluteString, forKey: Self.serverKey)   // only to prefill the sign-in screen next time
         await OfflineStore.shared.clear()                          // never show a previous account's data
