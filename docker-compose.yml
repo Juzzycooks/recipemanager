@@ -45,6 +45,22 @@ services:
     volumes:
       - /mnt/user/appdata/RecipeManager:/app/data
     restart: unless-stopped
+    # Hardening. The container starts as root only to chown /app/data and switch to PUID:PGID
+    # (su-exec with numeric IDs, so nothing is written outside /app/data):
+    #   CHOWN, SETUID, SETGID   chown the data folder and drop to PUID:PGID
+    #   DAC_READ_SEARCH         let that chown walk folders root doesn't own (e.g. mode 700)
+    # Everything else the app writes goes to /app/data, /tmp (uploads in progress, OCR) or
+    # /dev/shm (gunicorn heartbeats), so the root filesystem can be read-only.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_READ_SEARCH
     security_opt:
       - no-new-privileges:true
 

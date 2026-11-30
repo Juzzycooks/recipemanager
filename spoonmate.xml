@@ -17,7 +17,7 @@
   <Category>Productivity: Tools:</Category>
   <WebUI>http://[IP]:[PORT:8114]</WebUI>
   <Icon>https://raw.githubusercontent.com/Juzzycooks/recipemanager/main/static/icon-512.png</Icon>
-  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <ExtraParams>--restart=unless-stopped --read-only --tmpfs /tmp --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_READ_SEARCH --security-opt=no-new-privileges:true</ExtraParams>
   <Description>Spoonmate is a self-hosted recipe manager for your household. Import recipes from links, Instagram/TikTok, photos, PDFs or Mealie; plan the week's meals; build shopping lists; cook step by step with timers; and use the companion iPhone app. On first launch open the web UI and create your account - the first user becomes the admin.</Description>
 
   <Config Name="Web UI Port" Target="5000" Default="8114" Mode="tcp" Description="Port for the web interface" Type="Port" Display="always" Required="true" Mask="false">8114</Config>

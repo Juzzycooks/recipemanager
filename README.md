@@ -277,7 +277,7 @@ Details, architecture, the offline design and the share extension are documented
 | `SMTP_USER` / `SMTP_PASS` | Mail login (use an app password) | none |
 | `SMTP_FROM` | Sender address | none |
 | `SMTP_TLS` | Use TLS/SSL | `true` |
-| `PUID` / `PGID` | User and group the app runs as (the container drops root) | `99` / `100` |
+| `PUID` / `PGID` | Numeric user and group the app runs as (the container drops root; no account is created for them) | `99` / `100` |
 | `TRUSTED_PROXY_IPS` | Comma-separated IPs/CIDRs of your reverse proxy; `X-Forwarded-For` and `-Proto` are honoured only from these | unset (headers ignored) |
 | `TRUSTED_PROXY` | Deprecated: `1` trusts forwarded headers from any client. Ignored when `TRUSTED_PROXY_IPS` is set | unset |
 | `PUBLIC_URL` | Public origin, e.g. `https://recipes.example.com`. Emailed and shared links use it; other `Host` headers get a 400 | unset (links follow the request) |
@@ -296,6 +296,16 @@ Details, architecture, the offline design and the share extension are documented
 ```
 
 Back up this folder and you have everything. **Admin → Backup** also exports your recipes as JSON or ZIP and can download the database.
+
+### Container hardening
+
+The image runs with a read-only root filesystem and almost no Linux capabilities. [`docker-compose.yml`](docker-compose.yml) sets this up; with `docker run` (or Unraid's **Extra Parameters**) add:
+
+```
+--read-only --tmpfs /tmp --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_READ_SEARCH --security-opt=no-new-privileges:true
+```
+
+The entrypoint starts as root only to `chown -R PUID:PGID /app/data`, then switches to those IDs. The app writes only to `/app/data`, `/tmp` (uploads in progress, OCR) and `/dev/shm` (gunicorn).
 
 ---
 
@@ -331,6 +341,15 @@ python -m unittest discover -s tests -t .      # server, import, API
 node tests/test_cook.js                        # cook-mode logic
 python tests/smoke_routes.py                   # renders every route, reports server errors
 ```
+
+The Docker image installs `requirements.lock` (every package, transitive ones included, pinned with hashes; pip refuses anything that doesn't match), not `requirements.txt`. After editing `requirements.txt`, regenerate the lock in the same base image the Dockerfile uses:
+
+```bash
+docker run --rm -v "$PWD":/w -w /w python:3.13-alpine sh -c \
+  'pip install -q pip-tools && pip-compile --generate-hashes --strip-extras --allow-unsafe --no-emit-index-url -o requirements.lock requirements.txt'
+```
+
+Add `--upgrade` to move every package to the newest version the ranges allow.
 
 Useful tools:
 
