@@ -196,11 +196,13 @@ def reset_user_mfa(user_id):
     if admin.mfa_enabled:
         ok = mfa.check_second_factor(admin, confirm, allow_recovery=False)
         problem = "That code didn't work. Enter the newest code from your authenticator app."
+        if not ok:
+            _record_attempt(ip, admin.username)
     else:
-        ok = admin.check_password(confirm)
+        from routes.auth import recheck_password
+        ok = recheck_password(admin, confirm, ip) == "ok"  # counts a failure itself
         problem = "That isn't your password. Try again."
     if not ok:
-        _record_attempt(ip, current_user.username)
         flash(problem, "error")
         return back
     mfa.disable(user)

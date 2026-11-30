@@ -13,8 +13,15 @@ from links import external_url
 
 auth_bp = Blueprint("auth", __name__)
 
+# Login throttling (failed passwords and codes, DB-backed so it holds across workers):
+# - per IP, and per (username, IP): _MAX_ATTEMPTS in _WINDOW. Keying the username limit on the IP
+#   means someone guessing elsewhere can't lock a real user out of their own network.
+# - per username from every IP: _USER_MAX_ATTEMPTS in _USER_WINDOW, to slow guessing spread over
+#   many addresses. No sleeping: gunicorn workers are synchronous.
 _MAX_ATTEMPTS = 5
 _WINDOW = timedelta(minutes=5)
+_USER_MAX_ATTEMPTS = 20
+_USER_WINDOW = timedelta(minutes=15)
 _RESET_TOKEN_TTL = timedelta(hours=1)
 _MFA_PENDING_TTL = 5 * 60   # seconds between a correct password and the code
 _MFA_SETUP_TTL = 15 * 60    # seconds to scan the QR code and confirm it
@@ -32,8 +39,12 @@ def _now():
 
 
 def _prune_attempts():
-    cutoff = _now() - _WINDOW
+    cutoff = _now() - max(_WINDOW, _USER_WINDOW)
     LoginAttempt.query.filter(LoginAttempt.created_at < cutoff).delete()
+
+
+def _attempt_name(username: str) -> str:
+    return (username or "").strip().lower()[:80]
 
 
 def find_user(username: str):
@@ -46,33 +57,49 @@ def find_user(username: str):
 
 
 def _is_rate_limited(ip: str, username: str = "") -> bool:
-    """DB-backed: shared across workers; limits per-IP and per-username."""
+    """True while this IP, this (username, IP) pair, or this username overall has too many recent failures."""
     _prune_attempts()
     db.session.commit()
-    cutoff = _now() - _WINDOW
-    ip_count = LoginAttempt.query.filter(
-        LoginAttempt.ip == ip, LoginAttempt.created_at >= cutoff).count()
-    if ip_count >= _MAX_ATTEMPTS:
+    now = _now()
+    recent = LoginAttempt.query.filter(LoginAttempt.created_at >= now - _WINDOW)
+    if recent.filter(LoginAttempt.ip == ip).count() >= _MAX_ATTEMPTS:
         return True
-    if username:
-        user_count = LoginAttempt.query.filter(
-            LoginAttempt.username == username.lower(),
-            LoginAttempt.created_at >= cutoff).count()
-        if user_count >= _MAX_ATTEMPTS:
+    name = _attempt_name(username)
+    if name:
+        if recent.filter(LoginAttempt.ip == ip, LoginAttempt.username == name).count() >= _MAX_ATTEMPTS:
+            return True
+        overall = LoginAttempt.query.filter(LoginAttempt.username == name,
+                                            LoginAttempt.created_at >= now - _USER_WINDOW).count()
+        if overall >= _USER_MAX_ATTEMPTS:
             return True
     return False
 
 
 def _record_attempt(ip: str, username: str = ""):
-    db.session.add(LoginAttempt(ip=ip, username=username.lower()[:80]))
+    db.session.add(LoginAttempt(ip=ip, username=_attempt_name(username)))
     db.session.commit()
 
 
 def _clear_attempts(ip: str, username: str = ""):
-    q = LoginAttempt.query.filter(
-        db.or_(LoginAttempt.ip == ip, LoginAttempt.username == username.lower()))
-    q.delete()
+    """After a successful sign-in, forget that (username, IP) pair's failures, and nothing else.
+    Clearing the whole IP would let someone with any account reset their counter between guesses at
+    another account; clearing the username everywhere would wipe the evidence of guessing elsewhere."""
+    name = _attempt_name(username)
+    if not name:
+        return
+    LoginAttempt.query.filter(LoginAttempt.ip == ip, LoginAttempt.username == name).delete()
     db.session.commit()
+
+
+def recheck_password(user, password: str, ip: str) -> str:
+    """Confirm a signed-in user's password (changing it, deleting the account, two-step settings).
+    Goes through the login limiter: returns "ok", "wrong" (counted) or "limited"."""
+    if _is_rate_limited(ip, user.username):
+        return "limited"
+    if user.check_password(password or ""):
+        return "ok"
+    _record_attempt(ip, user.username)
+    return "wrong"
 
 
 def _is_safe_redirect(target: str) -> bool:
@@ -252,7 +279,11 @@ def profile():
             current_pw = request.form.get("current_password", "")
             new_pw = request.form.get("new_password", "")
             confirm = request.form.get("confirm_password", "")
-            if not current_user.check_password(current_pw):
+            check = recheck_password(current_user, current_pw, request.remote_addr or "unknown")
+            if check == "limited":
+                flash("Too many tries. Wait a few minutes, then try again.", "error")
+                return redirect(url_for("auth.profile"))
+            if check == "wrong":
                 flash("That isn't your current password. Try again.", "error")
                 return redirect(url_for("auth.profile"))
             if new_pw != confirm:
@@ -353,8 +384,7 @@ def _mfa_action(action):
 
     if action not in ("mfa_disable", "mfa_codes") or not user.mfa_enabled:
         return back
-    if not user.check_password(request.form.get("current_password", "")):
-        _record_attempt(ip, user.username)
+    if recheck_password(user, request.form.get("current_password", ""), ip) != "ok":
         flash("That isn't your current password. Try again.", "error")
         return back
     # Turning it off accepts a recovery code (a lost phone); new codes need the authenticator itself.

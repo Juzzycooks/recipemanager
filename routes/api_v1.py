@@ -438,6 +438,16 @@ def forgot_password():
 
 # ── Me ──
 
+def _recheck_password(password, wrong_message):
+    """Confirm the signed-in user's password through the login limiter (429 when locked out)."""
+    from routes.auth import recheck_password
+    result = recheck_password(me(), password, request.remote_addr or "unknown")
+    if result == "limited":
+        raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
+    if result == "wrong":
+        raise ApiError("invalid_credentials", wrong_message, 403)
+
+
 @api_v1_bp.route("/me")
 @api_auth()
 def get_me():
@@ -464,8 +474,7 @@ def delete_me():
     """Delete your own account (App Store rule 5.1.1(v)). Needs your password. Like an admin deleting a user, this
     removes the recipes you added, your ratings, comments, collections, meal plan and shopping list. The last admin
     can't do it, since the server would be left with nobody to manage it."""
-    if not me().check_password(Body().get("password") or ""):
-        raise ApiError("invalid_credentials", "That isn't your password.", 403)
+    _recheck_password(Body().get("password"), "That isn't your password.")
     if me().is_admin and User.query.filter_by(is_admin=True).count() <= 1:
         raise ApiError("validation", "You're the only admin. Make someone else an admin before deleting your account.", 422)
     user = me()
@@ -481,8 +490,7 @@ def delete_me():
 def change_password():
     from routes.auth import _validate_password
     b = Body()
-    if not me().check_password(b.get("current_password") or ""):
-        raise ApiError("invalid_credentials", "That isn't your current password.", 403)
+    _recheck_password(b.get("current_password"), "That isn't your current password.")
     new_pw = b.get("new_password") or ""
     problem = _validate_password(new_pw)
     if problem:
@@ -501,13 +509,9 @@ MFA_SETUP_TTL = timedelta(minutes=15)
 def _check_password_and_code(b, allow_recovery):
     """For turning two-step sign-in off or making new codes: password, then a code. Failures count
     toward the sign-in limiter."""
-    from routes.auth import _is_rate_limited, _record_attempt
+    from routes.auth import _record_attempt
     ip, user = request.remote_addr or "unknown", me()
-    if _is_rate_limited(ip, user.username):
-        raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
-    if not user.check_password(b.get("password") or ""):
-        _record_attempt(ip, user.username)
-        raise ApiError("invalid_credentials", "That isn't your password.", 403)
+    _recheck_password(b.get("password"), "That isn't your password.")
     code, recovery = b.text("code"), b.text("recovery_code")
     if not mfa.check_second_factor(user, code=code, recovery_code=recovery if allow_recovery else None,
                                    allow_recovery=allow_recovery):

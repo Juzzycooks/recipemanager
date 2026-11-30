@@ -39,7 +39,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 | `GET /site` | `{api_version, name, logo_url, setup_required, ocr_available, store}` |
 | `GET /units` | `{version, liquids[], solids[{name, grams_per_cup, us_cups}]}`, the ingredient table for converting cups and ounces (`static/unit-ingredients.json`) |
 | `POST /auth/setup` | `{username, password, email?, device_name?}` first admin only (409 after). Returns `{token, user}` |
-| `POST /auth/login` | `{username, password, device_name?, otp?, recovery_code?}` returns `{token, user}`. See [Signing in](#signing-in-and-two-step-sign-in) for the error codes. Failed passwords and codes count toward the limiter (then 429 `rate_limited`) |
+| `POST /auth/login` | `{username, password, device_name?, otp?, recovery_code?}` returns `{token, user}`. See [Signing in](#signing-in-and-two-step-sign-in) for the error codes. Failed passwords and codes count toward the limiter shared with the web sign-in: 5 failures in 5 minutes from one IP (or for one username from one IP), or 20 for one username from all IPs in 15 minutes, then 429 `rate_limited` |
 | `POST /auth/forgot-password` | `{email}` always answers the same |
 | `GET /shared/recipes/{token}` | public recipe (no notes, ratings or comments; author only if the admin setting allows) |
 | `GET /shared/collections/{token-or-slug}` and `/recipes/{id}` | public collection / a recipe in it |
@@ -51,7 +51,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 | `POST /auth/logout` | revoke this token |
 | `GET /auth/tokens`, `DELETE /auth/tokens/{id}` | list (`id, name, created_at, last_used_at, expires_at, current`) / revoke devices |
 | `GET /me`, `PATCH /me` | `{email}` |
-| `POST /me/password` | `{current_password, new_password}` |
+| `POST /me/password` | `{current_password, new_password}`. Wrong passwords here, on `DELETE /me` and on the `/me/mfa` endpoints count toward the sign-in limiter (429 when locked out) |
 | `DELETE /me` | `{password}` deletes your account and everything you added; 422 for the last admin |
 | `GET /me/mfa` | `{enabled, enabled_at, recovery_codes_left}` |
 | `POST /me/mfa/setup` | starts two-step sign-in: `{secret, otpauth_uri}` (base32 secret; show the URI as a QR code). Nothing changes until `enable`; the setup lasts 15 minutes. 409 if it's already on |
