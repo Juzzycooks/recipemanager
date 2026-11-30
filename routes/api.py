@@ -1,74 +1,73 @@
 """Simple JSON API for external integrations (e.g., PantryTracker).
 
 Provides read-only access to recipes for ingredient matching and suggestions.
-Authentication: requires X-API-Key header matching the auto-generated key
-stored in /app/data/.api_key. The key is created on first startup and
-displayed in the admin panel for copying to PantryTracker.
+
+Authentication: every /api/recipes request must send an X-API-Key header.
+The expected key is the PANTRY_API_KEY env var when set; otherwise it is the
+auto-generated key in DATA_DIR/.api_key (default /app/data/.api_key), created
+with mode 0600 the first time it is needed. A missing or wrong key gets a 401.
+A logged-in admin can read the key from GET /api/key (web session) to copy it
+into PantryTracker; everyone else gets a 403.
 """
 
+import hmac
 import os
 import secrets
 from functools import wraps
-from flask import Blueprint, jsonify, request, abort
+from flask import Blueprint, jsonify, request, abort, current_app
+from flask_login import current_user
 
 from models import db, Recipe
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
 
+def _data_dir():
+    return current_app.config.get("DATA_DIR") or os.environ.get("DATA_DIR", "/app/data")
+
+
 def _get_api_key():
-    """Get or generate the API key. Persists to /app/data/.api_key."""
-    data_dir = os.environ.get("DATA_DIR", "/app/data")
-    key_path = os.path.join(data_dir, ".api_key")
-    
-    # Check env var first (manual override)
+    """The PANTRY_API_KEY env var if set, else the key in DATA_DIR/.api_key
+    (generated with mode 0600 on first use)."""
     env_key = os.environ.get("PANTRY_API_KEY", "")
     if env_key:
         return env_key
-    
-    # Read from file or generate
+
+    data_dir = _data_dir()
+    key_path = os.path.join(data_dir, ".api_key")
     if os.path.exists(key_path):
         with open(key_path, "r") as f:
-            return f.read().strip()
-    
-    # Generate new key
+            key = f.read().strip()
+        if key:
+            return key
+
     key = secrets.token_urlsafe(32)
     os.makedirs(data_dir, exist_ok=True)
-    with open(key_path, "w") as f:
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(key)
+    os.chmod(key_path, 0o600)  # the mode above is ignored if the file already existed
     return key
 
 
 def _check_api_key(f):
-    """Verify API key only if PANTRY_API_KEY env var is set.
-    If no key is configured, the API is open (home network trust model).
-    """
+    """Require an X-API-Key header matching _get_api_key(); 401 otherwise."""
     @wraps(f)
     def decorated(*args, **kwargs):
-        api_key = os.environ.get("PANTRY_API_KEY", "")
-        if api_key:
-            provided = request.headers.get("X-API-Key", "")
-            if provided != api_key:
-                return jsonify({"error": "UNAUTHORIZED", "message": "Invalid or missing API key"}), 401
+        provided = request.headers.get("X-API-Key", "")
+        expected = _get_api_key()
+        if not provided or not hmac.compare_digest(provided.encode(), expected.encode()):
+            return jsonify({"error": "UNAUTHORIZED", "message": "Invalid or missing API key"}), 401
         return f(*args, **kwargs)
     return decorated
 
 
 @api_bp.route("/key", methods=["GET"])
 def show_api_key():
-    """Show the API key (only accessible from localhost / for admin setup).
-    
-    This endpoint is intentionally unprotected so you can retrieve the key
-    on first setup. Access it from the server: curl http://localhost:5000/api/key
-    """
-    # Only allow from localhost or if user is authenticated as admin
-    remote = request.remote_addr
-    if remote not in ("127.0.0.1", "::1", "172.17.0.1"):
-        # Check if user is logged in as admin via session
-        from flask_login import current_user
-        if not current_user.is_authenticated or not current_user.is_admin:
-            abort(403)
-    
+    """Show the API key to a logged-in admin (web session) for PantryTracker setup."""
+    if not current_user.is_authenticated or not current_user.is_admin:
+        abort(403)
+
     key = _get_api_key()
     return jsonify({"api_key": key, "usage": "Set this as RECIPEMANAGER_API_KEY in your PantryTracker container"})
 
