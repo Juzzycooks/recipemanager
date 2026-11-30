@@ -1,6 +1,9 @@
-import os
-import uuid
+import io
+import logging
+
 import requests
+
+log = logging.getLogger(__name__)
 
 
 REQUEST_TIMEOUT = 15  # seconds — prevents a dead Mealie host hanging a worker
@@ -52,41 +55,46 @@ def mealie_get_recipe_detail(base_url, token, slug):
     return resp.json()
 
 
+MAX_IMAGE_BYTES = 15 * 1024 * 1024  # a recipe photo; anything bigger is refused before Pillow sees it
+
+
 def download_mealie_image(base_url, token, recipe_id, uploads_dir):
-    """Download recipe image from Mealie and save locally. Returns local filename or empty string."""
+    """Download a recipe's picture from Mealie and store it like any upload: Pillow checks it is a real image within
+    the size limits, then it is re-encoded (metadata stripped, resized, thumbnail made).
+
+    Returns (filename, rejected). filename is "" when nothing was stored; rejected is True when Mealie sent something
+    that isn't a usable image (too large, not an image, a decompression bomb) rather than just having no picture.
+    Mealie usually lives on the LAN, so this can't use security.safe_get (which refuses private addresses); it
+    streams with its own size cap and doesn't follow redirects, so the token is only ever sent to the Mealie host."""
+    from werkzeug.datastructures import FileStorage
+    from images import save_uploaded_image
     if not recipe_id:
-        return ""
-    
+        return "", False
     image_url = f"{base_url.rstrip('/')}/api/media/recipes/{recipe_id}/images/original.webp"
     try:
-        resp = requests.get(
-            image_url,
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=30
-        )
-        if resp.status_code != 200:
-            return ""
-        
-        # Determine extension from content-type
-        content_type = resp.headers.get("Content-Type", "")
-        ext = "webp"
-        if "jpeg" in content_type or "jpg" in content_type:
-            ext = "jpg"
-        elif "png" in content_type:
-            ext = "png"
-        elif "gif" in content_type:
-            ext = "gif"
-        
-        # Save with unique filename
-        filename = f"recipe_{uuid.uuid4().hex[:12]}.{ext}"
-        filepath = os.path.join(uploads_dir, filename)
-        
-        with open(filepath, "wb") as f:
-            f.write(resp.content)
-        
-        return filename
-    except Exception:
-        return ""
+        with requests.get(image_url, headers={"Authorization": f"Bearer {token}"}, timeout=30,
+                          stream=True, allow_redirects=False) as resp:
+            if resp.status_code != 200:
+                return "", False  # no picture for this recipe
+            declared = resp.headers.get("Content-Length", "")
+            if declared.isdigit() and int(declared) > MAX_IMAGE_BYTES:
+                log.warning("Mealie picture for %s skipped: %s bytes is too large", recipe_id, declared)
+                return "", True
+            data = bytearray()
+            for chunk in resp.iter_content(64 * 1024):
+                data += chunk
+                if len(data) > MAX_IMAGE_BYTES:
+                    log.warning("Mealie picture for %s skipped: larger than %s bytes", recipe_id, MAX_IMAGE_BYTES)
+                    return "", True
+    except requests.RequestException as e:
+        log.warning("Mealie picture for %s couldn't be downloaded: %s", recipe_id, e)
+        return "", False
+    filename = save_uploaded_image(FileStorage(stream=io.BytesIO(bytes(data)), filename="mealie-image"),
+                                   uploads_dir, prefix="recipe")
+    if not filename:
+        log.warning("Mealie picture for %s skipped: not a valid image", recipe_id)
+        return "", True
+    return filename, False
 
 
 def parse_mealie_recipe(data, base_url=""):

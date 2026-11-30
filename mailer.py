@@ -1,4 +1,5 @@
 import smtplib
+import threading
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
@@ -16,6 +17,24 @@ def _e(value):
 def _one_line(value):
     """Header-safe text: no CR/LF."""
     return " ".join(str(value or "").split())
+
+
+def run_in_background(send, *args):
+    """Run `send(*args)` (one of the send_* functions) on a daemon thread with an app context, so the request
+    doesn't wait on the SMTP server. Used where response timing must not depend on whether mail goes out
+    (forgot-password). Returns the thread."""
+    app = current_app._get_current_object()
+
+    def run():
+        with app.app_context():
+            try:
+                send(*args)
+            except Exception:
+                app.logger.exception("Background email failed")
+
+    thread = threading.Thread(target=run, name="mail", daemon=True)
+    thread.start()
+    return thread
 
 
 def send_welcome_email(to_email, username, password):

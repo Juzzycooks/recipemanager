@@ -482,6 +482,29 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def request_password_reset(email: str):
+    """Make a reset token and email the link if `email` belongs to an account (web and API forgot-password).
+    Both outcomes take about the same time, so the response doesn't reveal whether the address is registered:
+    the same hashing, a lookup and one write (pruning expired tokens) either way, and the email goes out on a
+    background thread instead of making the request wait on the SMTP server."""
+    if not (current_app.config.get("SMTP_HOST") and is_valid_email(email)):
+        return
+    token = secrets.token_urlsafe(32)
+    token_hash = _hash_token(token)
+    PasswordResetToken.query.filter(PasswordResetToken.created_at < _now() - _RESET_TOKEN_TTL) \
+        .delete(synchronize_session=False)
+    user = User.query.filter_by(email=email).first()
+    if user:
+        db.session.add(PasswordResetToken(user_id=user.id, token_hash=token_hash))
+        reset_url = external_url("auth.reset_password", token=token)
+    else:
+        PasswordResetToken.query.filter_by(token_hash=token_hash).first()  # the same lookup work as a match
+    db.session.commit()
+    if user:
+        import mailer
+        mailer.run_in_background(mailer.send_password_reset_email, user.email, user.username, reset_url)
+
+
 @auth_bp.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
     if current_user.is_authenticated:
@@ -494,17 +517,7 @@ def forgot_password():
             return redirect(url_for("auth.forgot_password"))
         _record_attempt(ip)  # count reset requests against the limiter
 
-        email = request.form.get("email", "").strip()
-        if smtp_enabled and is_valid_email(email):
-            user = User.query.filter_by(email=email).first()
-            if user:
-                token = secrets.token_urlsafe(32)
-                db.session.add(PasswordResetToken(
-                    user_id=user.id, token_hash=_hash_token(token)))
-                db.session.commit()
-                from mailer import send_password_reset_email
-                reset_url = external_url("auth.reset_password", token=token)
-                send_password_reset_email(user.email, user.username, reset_url)
+        request_password_reset(request.form.get("email", "").strip())
         # Same message whether or not the account exists (no enumeration)
         flash("If an account exists with that email, a reset link has been sent.", "success")
         return redirect(url_for("auth.login"))

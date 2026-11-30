@@ -276,7 +276,7 @@ def mealie_import_page():
         uploads_dir = os.path.join(data_dir, "uploads")
         os.makedirs(uploads_dir, exist_ok=True)
 
-        imported = 0
+        imported = bad_images = 0
         page = 1
         while True:
             items, total = mealie_get_recipes(base_url, token, page=page, per_page=50)
@@ -292,7 +292,9 @@ def mealie_import_page():
                     
                     # Download image locally instead of using URL
                     recipe_id = detail.get("id", "")
-                    local_image = download_mealie_image(base_url, token, recipe_id, uploads_dir)
+                    local_image, rejected = download_mealie_image(base_url, token, recipe_id, uploads_dir)
+                    if rejected:
+                        bad_images += 1
                     
                     recipe = Recipe(
                         title=parsed["title"],
@@ -323,7 +325,11 @@ def mealie_import_page():
                 break
 
         db.session.commit()
-        flash(f"Imported {imported} recipes from Mealie.", "success")
+        msg = f"Imported {imported} recipes from Mealie."
+        if bad_images:
+            msg += (f" Skipped {bad_images} picture(s) that weren't valid images or were too large;"
+                    " those recipes were imported without one.")
+        flash(msg, "success")
         return redirect(url_for("admin.dashboard"))
 
     return render_template("admin/mealie_import.html")

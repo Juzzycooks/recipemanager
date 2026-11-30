@@ -417,23 +417,13 @@ def revoke_token(token_id):
 
 @api_v1_bp.route("/auth/forgot-password", methods=["POST"])
 def forgot_password():
-    """Always answers the same way, whether or not the address belongs to an account."""
-    from routes.auth import (_hash_token, _is_rate_limited, _record_attempt, is_valid_email)
-    from models import PasswordResetToken
+    """Always answers the same way, and in about the same time, whether or not the address belongs to an account."""
+    from routes.auth import _is_rate_limited, _record_attempt, request_password_reset
     ip = request.remote_addr or "unknown"
     if _is_rate_limited(ip):
         raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
     _record_attempt(ip)
-    email = Body().text("email")
-    if current_app.config.get("SMTP_HOST") and is_valid_email(email):
-        user = User.query.filter_by(email=email).first()
-        if user:
-            token = secrets.token_urlsafe(32)
-            db.session.add(PasswordResetToken(user_id=user.id, token_hash=_hash_token(token)))
-            db.session.commit()
-            from mailer import send_password_reset_email
-            send_password_reset_email(user.email, user.username,
-                                      external_url("auth.reset_password", token=token))
+    request_password_reset(Body().text("email"))
     return jsonify(message="If an account exists with that email, a reset link has been sent.")
 
 
