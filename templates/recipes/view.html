@@ -29,7 +29,7 @@
         {% if recipe.description %}<p class="recipe-lede">{{ recipe.description }}</p>{% endif %}
         <p class="recipe-byline">
             {% if recipe.author and recipe.user_id != current_user.id %}By {{ recipe.author.username }}{% endif %}
-            {% if recipe.source_url %}{% if recipe.author and recipe.user_id != current_user.id %} · {% endif %}<a href="{{ recipe.source_url }}" target="_blank" rel="noopener">Original source</a>{% endif %}
+            {% if recipe.source_url %}{% if recipe.author and recipe.user_id != current_user.id %} · {% endif %}<a href="{{ recipe.source_url|safe_href }}" target="_blank" rel="noopener">Original source</a>{% endif %}
         </p>
 
         {% if recipe.categories %}

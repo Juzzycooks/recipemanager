@@ -20,7 +20,7 @@ from models import (
     ApiToken, Calculator, Category, Collection, Comment, CookLog, ExtraShare, Favorite,
     MealPlan, Rating, Recipe, ShoppingListItem, SiteSetting, User, db,
 )
-from links import external_url
+from links import clean_http_url, external_url
 from units import unit_ingredients
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
@@ -251,7 +251,7 @@ def _recipe_detail(r):
     mine = Collection.live().filter_by(user_id=me().id).order_by(Collection.name).all()
     out.update(
         ingredients=r.ingredients or "", instructions=r.instructions or "", notes=r.notes or "",
-        source_url=r.source_url or "",
+        source_url=clean_http_url(r.source_url),
         ingredient_sections=_sections(r.ingredients), instruction_sections=_sections(r.instructions),
         share_url=(external_url("recipes.view_shared", token=r.share_token)
                    if r.share_token else None),
@@ -271,7 +271,7 @@ def _recipe_public(r):
     show_author = _setting("public_show_author") == "1"
     out = _recipe_brief(r)
     out.update(ingredients=r.ingredients or "", instructions=r.instructions or "",
-               source_url=r.source_url or "",
+               source_url=clean_http_url(r.source_url),
                ingredient_sections=_sections(r.ingredients), instruction_sections=_sections(r.instructions),
                categories=[c.name for c in r.categories],
                author=r.author.username if show_author and r.author else None)
@@ -589,9 +589,23 @@ def _store_image(file):
     return name
 
 
+def _source_url_field(b):
+    """source_url from the body: blank, or an http(s) link (422 otherwise)."""
+    raw = b.text("source_url")
+    if not raw.strip():
+        return ""
+    url = clean_http_url(raw)
+    if not url:
+        raise ApiError("validation", "The source link has to start with http:// or https://.", 422)
+    return url[:_FIELD_LIMITS["source_url"]]
+
+
 def _apply_recipe_fields(recipe, b):
     for key in _TEXT_FIELDS:
         if b.has(key):
+            if key == "source_url":
+                recipe.source_url = _source_url_field(b)
+                continue
             setattr(recipe, key, b.text(key)[:_FIELD_LIMITS.get(key, 10 ** 9)])
     if not recipe.title:
         raise ApiError("validation", "A recipe needs a title.", 422)
@@ -1157,7 +1171,7 @@ def import_save():
     recipe = Recipe(title=data["title"][:200], description=data["description"], ingredients=data["ingredients"],
                     instructions=data["instructions"], notes=data["notes"], servings=data["servings"][:50],
                     prep_time=data["prep_time"][:50], cook_time=data["cook_time"][:50],
-                    source_url=b.text("source_url")[:500],
+                    source_url=_source_url_field(b),
                     image_url=image_name if b.flag("use_image", True) else "",
                     source_nutrition=_source_nutrition_field(b),
                     calories_per_serving=_calories_field(b) if b.has("calories_per_serving") else None,
@@ -1687,7 +1701,7 @@ def unshare_extra(slug):
 
 
 def _calculator(c):
-    return {"id": c.id, "name": c.name, "description": c.description or "", "url": c.url,
+    return {"id": c.id, "name": c.name, "description": c.description or "", "url": clean_http_url(c.url),
             "icon": c.icon or "", "sort_order": c.sort_order or 0}
 
 
@@ -1712,6 +1726,11 @@ def _apply_calculator(calc, b, creating):
         calc.sort_order = b.integer("sort_order") or 0
     if not calc.name or not calc.url:
         raise ApiError("validation", "Enter both a name and a web address.", 422)
+    if b.has("url"):
+        url = clean_http_url(calc.url)
+        if not url:
+            raise ApiError("validation", "The web address has to start with http:// or https://.", 422)
+        calc.url = url[:500]
     if not calc.icon:
         calc.icon = "🧮"
 

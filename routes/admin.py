@@ -3,6 +3,7 @@ from functools import wraps
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_login import login_required, current_user
 from models import db, User, Category, Recipe, Calculator, SiteSetting
+from links import clean_http_url, clean_image_ref
 from mailer import send_welcome_email
 from routes.auth import find_user
 from mealie_import import (
@@ -243,7 +244,7 @@ def mealie_import_page():
                         prep_time=parsed["prep_time"],
                         cook_time=parsed["cook_time"],
                         servings=parsed["servings"],
-                        source_url=parsed["source_url"],
+                        source_url=clean_http_url(parsed["source_url"])[:500],
                         image_url=local_image,  # Store local filename
                         user_id=current_user.id,
                     )
@@ -285,6 +286,10 @@ def add_calculator():
         if not name or not url:
             flash("Enter both a name and a web address.", "error")
             return redirect(url_for("admin.add_calculator"))
+        url = clean_http_url(url)
+        if not url:
+            flash("The web address has to start with http:// or https://.", "error")
+            return redirect(url_for("admin.add_calculator"))
 
         calc = Calculator(name=name, url=url, description=description,
                           icon=icon, sort_order=sort_order)
@@ -301,7 +306,12 @@ def edit_calculator(calc_id):
     calc = Calculator.query.get_or_404(calc_id)
     if request.method == "POST":
         calc.name = request.form.get("name", "").strip() or calc.name
-        calc.url = request.form.get("url", "").strip() or calc.url
+        new_url = request.form.get("url", "").strip()
+        if new_url:
+            if not clean_http_url(new_url):
+                flash("The web address has to start with http:// or https://.", "error")
+                return redirect(url_for("admin.edit_calculator", calc_id=calc.id))
+            calc.url = clean_http_url(new_url)[:500]
         calc.description = request.form.get("description", "").strip()
         calc.icon = request.form.get("icon", "🧮").strip() or "🧮"
         calc.sort_order = request.form.get("sort_order", type=int) or 0
@@ -585,8 +595,9 @@ def import_backup():
             prep_time=str(entry.get("prep_time", ""))[:50],
             cook_time=str(entry.get("cook_time", ""))[:50],
             servings=str(entry.get("servings", ""))[:50],
-            source_url=str(entry.get("source_url", ""))[:500],
-            image_url=str(entry.get("image_url", ""))[:500],
+            # Only http(s) links and plain uploads filenames: a crafted backup can't plant javascript: links
+            source_url=clean_http_url(str(entry.get("source_url", "")))[:500],
+            image_url=clean_image_ref(str(entry.get("image_url", "")))[:500],
             notes=str(entry.get("notes", "")),
             source_nutrition=source_nutrition_json(entry.get("source_nutrition")),
             calories_per_serving=parse_calories(entry.get("calories_per_serving"))[1],

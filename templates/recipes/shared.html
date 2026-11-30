@@ -118,7 +118,7 @@
 
                 {% if recipe.source_url %}
                 <p class="source">
-                    Source: <a href="{{ recipe.source_url }}" target="_blank" rel="noopener noreferrer">{{ recipe.source_url|truncate(50) }}</a>
+                    Source: <a href="{{ recipe.source_url|safe_href }}" target="_blank" rel="noopener noreferrer">{{ recipe.source_url|truncate(50) }}</a>
                 </p>
                 {% endif %}
             </div>

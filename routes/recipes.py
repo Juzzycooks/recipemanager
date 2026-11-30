@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, render_template, redirect, url_for, flash, request, make_response, jsonify, current_app
 from flask_login import login_required, current_user
 from models import db, User, Recipe, Category, Favorite, Rating, Comment, CookLog, Collection
+from links import clean_http_url
 from scraper import scrape_recipe, parse_pdf_recipe, _parse_caption_into_recipe
 from recipe_text import parse_recipe_text
 from ocr import images_to_text, ocr_available, OcrError
@@ -257,6 +258,18 @@ def _save_recipe_categories(recipe, form):
             recipe.categories.append(cat)
 
 
+def _form_source_url(current=""):
+    """The form's source URL if it is blank or http(s); otherwise warn and keep `current`."""
+    raw = request.form.get("source_url", "").strip()
+    if not raw:
+        return ""
+    url = clean_http_url(raw)
+    if not url:
+        flash("The source link wasn't saved: it has to start with http:// or https://.", "error")
+        return current or ""
+    return url[:500]
+
+
 @recipes_bp.route("/recipe/add", methods=["GET", "POST"])
 @login_required
 def add():
@@ -277,7 +290,7 @@ def add():
             prep_time=request.form.get("prep_time", "").strip(),
             cook_time=request.form.get("cook_time", "").strip(),
             servings=request.form.get("servings", "").strip(),
-            source_url=request.form.get("source_url", "").strip(),
+            source_url=_form_source_url(),
             image_url=image_url,
             notes=request.form.get("notes", "").strip(),
             calories_per_serving=_form_calories(),
@@ -308,7 +321,7 @@ def edit(recipe_id):
         recipe.prep_time = request.form.get("prep_time", "").strip()
         recipe.cook_time = request.form.get("cook_time", "").strip()
         recipe.servings = request.form.get("servings", "").strip()
-        recipe.source_url = request.form.get("source_url", "").strip()
+        recipe.source_url = _form_source_url(recipe.source_url)
         recipe.notes = request.form.get("notes", "").strip()
         recipe.calories_per_serving = _form_calories(recipe.calories_per_serving)
 
@@ -389,7 +402,7 @@ def restore_trash(token, user):
         ingredients=data.get("ingredients") or "", instructions=data.get("instructions") or "",
         notes=data.get("notes") or "", servings=data.get("servings") or "",
         prep_time=data.get("prep_time") or "", cook_time=data.get("cook_time") or "",
-        source_url=data.get("source_url") or "", image_url=data.get("image_url") or "",
+        source_url=clean_http_url(data.get("source_url")), image_url=data.get("image_url") or "",
         source_nutrition=source_nutrition_json(data.get("source_nutrition")),
         calories_per_serving=parse_calories(data.get("calories_per_serving"))[1],
         user_id=owner_id,
@@ -784,7 +797,7 @@ def import_save():
     form = request.form
     data = {k: form.get(k, "").strip() for k in
             ("title", "description", "ingredients", "instructions", "notes", "servings", "prep_time", "cook_time")}
-    source_url = form.get("source_url", "").strip()
+    source_url = clean_http_url(form.get("source_url", ""))
     image_name = form.get("image_name", "").strip()
     kind = form.get("kind", "url")
     raw_text = form.get("raw_text", "")

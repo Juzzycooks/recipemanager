@@ -44,7 +44,7 @@
             {% if household and item.user_id != current_user.id and item.user %}<span class="shop-by">Added by {{ item.user.username }}</span>{% endif %}
         </div>
         {% if store_url %}
-        <a href="{{ store_link(item.name) }}" target="_blank" rel="noopener noreferrer" class="shop-find" aria-label="Find {{ item.name }} at {{ store_name }}" title="Find at {{ store_name }}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></a>
+        <a href="{{ store_link(item.name)|safe_href }}" target="_blank" rel="noopener noreferrer" class="shop-find" aria-label="Find {{ item.name }} at {{ store_name }}" title="Find at {{ store_name }}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></a>
         {% endif %}
         <form method="POST" action="{{ url_for('shopping.remove', item_id=item.id) }}">
             <button type="submit" class="shop-remove" aria-label="Remove {{ item.name }}">

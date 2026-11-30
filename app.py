@@ -211,8 +211,9 @@ def create_app():
         from units import unit_ingredients
         return dict(get_setting=get_setting, app_name=app_name, asset_v=asset_v, unit_ingredients=unit_ingredients)
 
-    from links import external_url, site_root
+    from links import external_url, safe_href, site_root
     app.jinja_env.globals.update(external_url=external_url, site_root=site_root)
+    app.jinja_env.filters["safe_href"] = safe_href
 
     @app.template_filter('recipe_image')
     def recipe_image_filter(image_url):

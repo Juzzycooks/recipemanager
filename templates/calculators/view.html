@@ -8,10 +8,10 @@
 <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Calculators</a>
 <h2>{{ calc.name }}</h2>
 </div>
-<a href="{{ calc.url }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open in new tab</a>
+<a href="{{ calc.url|safe_href }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open in new tab</a>
 </div>
 <div class="card frame-card">
-<iframe src="{{ calc.url }}" class="tool-frame" title="{{ calc.name }}" loading="lazy"
+<iframe src="{{ calc.url|safe_href }}" class="tool-frame" title="{{ calc.name }}" loading="lazy"
 sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
 </div>
 {% endblock %}
