@@ -1,6 +1,8 @@
 """Image upload processing: content verification, resizing, EXIF stripping,
 and thumbnail generation (Pillow)."""
+import io
 import os
+import re
 import uuid
 
 from PIL import Image, UnidentifiedImageError
@@ -21,6 +23,37 @@ _FORMATS = {
     "WEBP": ("webp", {"quality": 85}),
     "GIF": ("gif", {}),
 }
+
+
+# Names the app gives stored images (save_uploaded_image, the Mealie import and collection
+# covers), with an optional thumb_ twin. Backup restores accept nothing else.
+UPLOAD_NAME_RE = re.compile(r"^(thumb_)?(recipe|cook|logo|cover)_[0-9a-f]{12}\.(jpg|jpeg|png|webp|gif)\Z")
+
+# Extensions /admin/uploads will serve, and the Pillow formats each may hold
+IMAGE_EXTENSIONS = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "gif": "GIF"}
+
+
+def is_valid_image_bytes(data, ext):
+    """True if `data` decodes as an image of the format its extension claims, within the size
+    limits (header size check before verify(), so a decompression bomb is refused cheaply)."""
+    expected = IMAGE_EXTENSIONS.get((ext or "").lower())
+    if not expected:
+        return False
+    try:
+        img = Image.open(io.BytesIO(data))
+        width, height = img.size
+        if width * height > MAX_IMAGE_PIXELS:
+            return False
+        if (img.format or "").upper() != expected:
+            return False
+        if expected == "GIF" and getattr(img, "n_frames", 1) > MAX_GIF_FRAMES:
+            return False
+        img.verify()
+    except Image.DecompressionBombError:
+        return False
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+        return False
+    return True
 
 
 def save_uploaded_image(file_storage, uploads_dir, prefix="recipe",

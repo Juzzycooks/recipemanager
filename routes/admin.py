@@ -385,7 +385,7 @@ def delete_calculator(calc_id):
 # ── Site Settings ──
 
 import os
-from images import save_uploaded_image, delete_image
+from images import save_uploaded_image, delete_image, is_valid_image_bytes, UPLOAD_NAME_RE
 
 # SVG removed: inline-served SVGs can contain scripts (stored XSS)
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
@@ -480,21 +480,32 @@ def settings():
                            site_name=site_name.value if site_name else "")
 
 
+# Uploaded files are public and same-origin, so they must never render as a page: images only,
+# no MIME sniffing, and a CSP that sandboxes anything opened directly.
+UPLOAD_CSP = "default-src 'none'; img-src 'self'; sandbox"
+
+
 @admin_bp.route("/uploads/<filename>")
 def uploaded_file(filename):
-    """Serve uploaded files."""
-    from flask import send_from_directory, current_app
+    """Serve uploaded images (nothing else: an .html or .svg here would be stored XSS)."""
+    from flask import send_from_directory, current_app, abort
+    from images import IMAGE_EXTENSIONS
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in IMAGE_EXTENSIONS or filename.startswith("."):
+        abort(404)
     data_dir = current_app.config.get("DATA_DIR", os.environ.get("DATA_DIR", "/app/data"))
     uploads_dir = os.path.join(data_dir, "uploads")
     # Filenames are random per upload (never reused), so they are safe to cache long-term
-    return send_from_directory(uploads_dir, filename, max_age=60 * 60 * 24 * 30)
+    resp = send_from_directory(uploads_dir, filename, max_age=60 * 60 * 24 * 30)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = UPLOAD_CSP
+    return resp
 
 
 # ── Backup / Export / Import ──
 
 import io
 import json
-import re as _re
 import sqlite3
 import zipfile
 from datetime import datetime, timezone
@@ -586,9 +597,6 @@ def export_db():
                 pass
 
 
-_SAFE_UPLOAD_NAME = _re.compile(r"^[\w.-]+$")
-
-
 @admin_bp.route("/backup/import", methods=["POST"])
 @admin_required
 def import_backup():
@@ -604,7 +612,7 @@ def import_backup():
     os.makedirs(uploads_dir, exist_ok=True)
 
     payload = None
-    restored_images = 0
+    restored_images = rejected_images = 0
     try:
         if file.filename.lower().endswith(".zip"):
             zf = zipfile.ZipFile(file.stream)
@@ -613,17 +621,23 @@ def import_backup():
             for info in zf.infolist():
                 if info.is_dir() or not info.filename.startswith("uploads/"):
                     continue
-                name = os.path.basename(info.filename)
-                # Zip-slip guard: plain filenames only
-                if not name or not _SAFE_UPLOAD_NAME.match(name):
-                    continue
-                if info.file_size > 20 * 1024 * 1024:
+                name = info.filename[len("uploads/"):]
+                # Only names this app generates (no subfolders, dots or other extensions), and only
+                # real images: a crafted backup can't plant pages or scripts in the public uploads.
+                if not UPLOAD_NAME_RE.match(name) or info.file_size > 20 * 1024 * 1024:
+                    rejected_images += 1
                     continue
                 dest = os.path.join(uploads_dir, name)
-                if not os.path.exists(dest):
-                    with zf.open(info) as src, open(dest, "wb") as out:
-                        out.write(src.read())
-                    restored_images += 1
+                if os.path.exists(dest):
+                    continue
+                with zf.open(info) as src:
+                    data = src.read(20 * 1024 * 1024 + 1)
+                if len(data) > 20 * 1024 * 1024 or not is_valid_image_bytes(data, name.rsplit(".", 1)[1]):
+                    rejected_images += 1
+                    continue
+                with open(dest, "wb") as out:
+                    out.write(data)
+                restored_images += 1
         else:
             payload = json.load(file.stream)
     except (zipfile.BadZipFile, json.JSONDecodeError, KeyError, UnicodeDecodeError):
@@ -682,5 +696,7 @@ def import_backup():
         msg += f" Skipped {skipped} duplicate(s)."
     if restored_images:
         msg += f" Restored {restored_images} image(s)."
+    if rejected_images:
+        msg += f" Skipped {rejected_images} file(s) that weren't valid images."
     flash(msg, "success")
     return redirect(url_for("admin.dashboard"))

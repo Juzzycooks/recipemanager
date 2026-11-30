@@ -220,7 +220,8 @@ def create_app():
             "frame-src 'self' https:; "
             "connect-src 'self'"
         )
-        response.headers["Content-Security-Policy"] = csp
+        # A view may set a stricter policy of its own (uploads do); keep it
+        response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
     _COMPRESSIBLE = ("text/html", "text/css", "text/plain", "application/javascript",

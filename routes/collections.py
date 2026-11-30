@@ -1,6 +1,5 @@
 import os
 import re
-import uuid
 import secrets
 from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, redirect, url_for, flash, request, jsonify, current_app, abort
@@ -8,9 +7,6 @@ from flask_login import login_required, current_user
 from models import db, Recipe, Collection, Category
 
 collections_bp = Blueprint("collections", __name__, url_prefix="/collections")
-
-ALLOWED_IMG_EXT = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
-
 
 def _slugify(text):
     """Convert text to URL-friendly slug."""
@@ -22,18 +18,10 @@ def _slugify(text):
 
 
 def _save_cover_image(file):
-    """Save an uploaded cover image and return the filename."""
-    if not file or not file.filename:
-        return ""
-    ext = file.filename.rsplit('.', 1)[-1].lower() if '.' in file.filename else ""
-    if ext not in ALLOWED_IMG_EXT:
-        return ""
+    """Verify and save an uploaded cover image (as the API does); '' if missing or not an image."""
+    from images import save_uploaded_image
     data_dir = current_app.config.get("DATA_DIR", os.environ.get("DATA_DIR", "/app/data"))
-    uploads_dir = os.path.join(data_dir, "uploads")
-    os.makedirs(uploads_dir, exist_ok=True)
-    filename = f"cover_{uuid.uuid4().hex[:12]}.{ext}"
-    file.save(os.path.join(uploads_dir, filename))
-    return filename
+    return save_uploaded_image(file, os.path.join(data_dir, "uploads"), prefix="cover")
 
 
 def _find_collection_by_token_or_slug(token):
