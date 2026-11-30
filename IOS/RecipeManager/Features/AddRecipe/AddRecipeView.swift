@@ -310,7 +310,7 @@ struct PDFImportView: View {
             case .success(let url): read(url)
             case .failure(let error):
                 problem = ImportProblem(title: "Couldn't open that file", detail: error.localizedDescription,
-                                        next: "Try choosing it again, or save it to On My iPhone first.", retry: nil)
+                                        next: "Try choosing it again, or save it to On My \(DeviceName.current) first.", retry: nil)
             }
         }
         .onAppear { if picked == nil && problem == nil { choosing = true } }

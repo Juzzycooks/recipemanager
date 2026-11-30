@@ -45,7 +45,12 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder private var suggestions: some View {
+    /// The starting page: a list, so on iPad it keeps to a readable column (results are a full-width grid).
+    private var suggestions: some View {
+        VStack(alignment: .leading, spacing: Spacing.m) { suggestionList }.readableColumn()
+    }
+
+    @ViewBuilder private var suggestionList: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             NavigationLink(value: AppRoute.recipeList(.all)) { LibraryRow(title: "All recipes", systemImage: "book.closed") }.buttonStyle(.plain)
             NavigationLink(value: AppRoute.recipeList(.favorites)) { LibraryRow(title: "Favorites", systemImage: "heart") }.buttonStyle(.plain)

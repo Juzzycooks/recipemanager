@@ -178,6 +178,7 @@ struct MealPlanView: View {
         }
         .listStyle(.plain)
         .contentMargins(.bottom, Spacing.xl, for: .scrollContent)
+        .readableListMargins()
         .appBackground()
         .navigationTitle("Meal plan")
         .toolbar {

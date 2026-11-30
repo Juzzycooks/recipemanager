@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Takes the README and App Store screenshots from the seeded demo server. Only `scripts/run-ui-tests.sh --screenshots`
@@ -11,6 +12,7 @@ final class ScreenshotTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["SPOONMATE_SCREENSHOTS_DIR"], !path.isEmpty else {
             throw XCTSkip("Screenshots are taken by scripts/run-ui-tests.sh --screenshots")
         }
+        if UIDevice.current.userInterfaceIdiom == .pad { throw XCTSkip("iPad screenshots are IPadScreenshotTests") }
         folder = URL(fileURLWithPath: path)
         continueAfterFailure = false
     }
@@ -39,7 +41,7 @@ final class ScreenshotTests: XCTestCase {
         back(app, from: "All recipes")
 
         // Search, then a recipe from the results
-        let searchTab = app.tabBars.buttons["Search"]
+        let searchTab = app.tabButton("Search")
         XCTAssertTrue(searchTab.wait(until: "hittable == true"))
         searchTab.tap()
         let field = app.searchFields.firstMatch

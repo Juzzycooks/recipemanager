@@ -15,8 +15,11 @@ private struct BottomActionBar<Action: View>: ViewModifier {
     let action: Action
 
     func body(content: Content) -> some View {
+        // On iPad the button keeps a sensible width, centred, rather than running the width of the screen.
         let bar = HStack(spacing: Spacing.s) { action }
+            .frame(maxWidth: ReadableWidth.action)
             .screenPadding().padding(.vertical, Spacing.s)
+            .frame(maxWidth: .infinity)
         if #available(iOS 26, *) {
             content.safeAreaBar(edge: .bottom, spacing: 0) { bar }
         } else {

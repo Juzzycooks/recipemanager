@@ -57,7 +57,7 @@ struct VoiceHelpSheet: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    Text("Speak after a short pause, and say the command on its own. Your voice is recognised on this iPhone and never sent anywhere. Listening stops when you leave cook mode or switch apps.")
+                    Text("Speak after a short pause, and say the command on its own. Your voice is recognised on this \(DeviceName.current) and never sent anywhere. Listening stops when you leave cook mode or switch apps.")
                         .font(.footnote).foregroundStyle(CookColors.muted)
                 }
                 .padding(.horizontal, Spacing.screen).padding(.vertical, Spacing.l)

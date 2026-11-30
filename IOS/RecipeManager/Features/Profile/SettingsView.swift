@@ -31,7 +31,7 @@ struct SettingsView: View {
                 Toggle("Keep screen awake while cooking", isOn: $keepAwake)
                 Toggle("Read steps aloud in hands-free", isOn: $readStepsAloud)
             } header: { Text("Cooking") } footer: {
-                Text("Turn on hands-free with the microphone button in cook mode, then say “next”, “repeat” or “set a timer for ten minutes”. Speech is recognised on this iPhone and never leaves it.")
+                Text("Turn on hands-free with the microphone button in cook mode, then say “next”, “repeat” or “set a timer for ten minutes”. Speech is recognised on this \(DeviceName.current) and never leaves it.")
             }
             Section("Shopping list") {
                 Toggle("Show store search links", isOn: $showStoreLinks)
@@ -66,7 +66,7 @@ struct SettingsView: View {
         Section {
             Toggle("Keep recipes available offline", isOn: $offlineEnabled)
             Toggle("Download pictures too", isOn: $offlineImages).disabled(!offlineEnabled)
-            LabeledContent("On this phone", value: "\(sync.recipeCount) recipe\(sync.recipeCount == 1 ? "" : "s")" + (storageUsed.isEmpty ? "" : " · \(storageUsed)"))
+            LabeledContent("On this \(DeviceName.current)", value: "\(sync.recipeCount) recipe\(sync.recipeCount == 1 ? "" : "s")" + (storageUsed.isEmpty ? "" : " · \(storageUsed)"))
             LabeledContent("Last updated", value: sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Never")
             if Outbox.shared.count > 0 {
                 LabeledContent("Waiting to send", value: "\(Outbox.shared.count) change\(Outbox.shared.count == 1 ? "" : "s")")

@@ -176,6 +176,7 @@ struct CookLogView: View {
                     if model.loadingMore { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Spacing.s) }
                 }
                 .screenPadding().padding(.vertical, Spacing.m)
+                .readableColumn()
             }
         }
     }

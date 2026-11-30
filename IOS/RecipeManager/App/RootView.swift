@@ -47,6 +47,9 @@ struct MainView: View {
             }
             Tab(value: AppTab.search, role: .search) { TabStack(tab: .search) { SearchView() } }
         }
+        // iPhone: the bottom tab bar as before. iPad: the tab bar at the top, which can open out into a sidebar.
+        .tabViewStyle(.sidebarAdaptable)
+        .defaultAdaptableTabBarPlacement(.tabBar)   // start compact on iPad; the sidebar is one tap away
         .task {
             // Reconnect: send what was changed offline, refresh what's on screen, and top up the offline copy.
             // The unit table is refetched here too (once per reconnect; a failure keeps the saved copy).
@@ -185,6 +188,7 @@ struct UndoPill: View {
             .background(AppColors.card, in: RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(AppColors.separator, lineWidth: 1))
             .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            .frame(maxWidth: ReadableWidth.action)
             .padding(.horizontal, Spacing.screen)
             .transition(.bannerSlide(reduceMotion))
             .accessibilityElement(children: .contain)

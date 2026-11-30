@@ -126,9 +126,11 @@ extension XCUIApplication {
         XCTAssertTrue(buttons["signIn.submit"].isEnabled)
         password.typeText("\n")
 
-        let recipes = tabBars.buttons["Recipes"]
-        XCTAssertTrue(recipes.waitForExistence(timeout: 30), "Didn't land on Recipes after signing in",
-                      file: file, line: line)
+        let recipes = tabButton("Recipes")
+        if !recipes.waitForExistence(timeout: 30), let dir = ProcessInfo.processInfo.environment["SPOONMATE_SCREENSHOTS_DIR"] {
+            try? debugDescription.write(toFile: dir + "/hierarchy.txt", atomically: true, encoding: .utf8)
+        }
+        XCTAssertTrue(recipes.exists, "Didn't land on Recipes after signing in", file: file, line: line)
         dismissSavePasswordOffer(until: recipes)
     }
 
@@ -139,13 +141,31 @@ extension XCUIApplication {
         let notNow = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService").buttons["Not Now"]
         let deadline = Date.now.addingTimeInterval(timeout)
         while Date.now < deadline {
-            if notNow.exists { notNow.tap(); continue }
+            // A tap on the spot, not on the element: on iPad XCTest's own interruption handling can dismiss the sheet
+            // first, and a tap on an element that has gone fails the test.
+            if notNow.exists {
+                let spot = notNow.frame
+                if !spot.isEmpty {
+                    coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).tap()
+                }
+                continue
+            }
             if element.wait(until: "hittable == true", timeout: 1) { return }
         }
     }
 
+    /// A tab's button: in the bottom tab bar on iPhone; on iPad the tab bar sits at the top (`.sidebarAdaptable`)
+    /// and isn't always reported as a tab bar, so fall back to any button with that label.
+    func tabButton(_ title: String) -> XCUIElement {
+        let inBar = tabBars.buttons[title]
+        if inBar.exists { return inBar }
+        let types = [XCUIElement.ElementType.button, .tab, .radioButton, .cell].map { $0.rawValue }
+        return descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND elementType IN %@", title, types)).firstMatch
+    }
+
     func tab(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let button = tabBars.buttons[title]
+        let button = tabButton(title)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "No \(title) tab", file: file, line: line)
         // Right after signing in the tab bar is still animating in, and a tap then can miss.
         XCTAssertTrue(button.wait(until: "hittable == true"), "The \(title) tab can't be tapped", file: file, line: line)
@@ -159,7 +179,7 @@ extension XCUIApplication {
     /// Searches for `query` on the Search tab and opens the recipe called `title`.
     func openRecipe(_ title: String, searchingFor query: String) {
         // The Search tab turns into the search field when it's tapped (so it never shows as selected).
-        let searchTab = tabBars.buttons["Search"]
+        let searchTab = tabButton("Search")
         XCTAssertTrue(searchTab.waitForExistence(timeout: 10), "No Search tab")
         XCTAssertTrue(searchTab.wait(until: "hittable == true"), "The Search tab can't be tapped")
         searchTab.tap()

@@ -27,7 +27,7 @@ final class EventKitExporter {
 
         var errorDescription: String? {
             switch self {
-            case .noCalendar: "There's no calendar on this iPhone that can take new events. Add one in the Calendar app."
+            case .noCalendar: "There's no calendar on this device that can take new events. Add one in the Calendar app."
             case .noReminderSource: "There's nowhere to make a Reminders list. Turn on Reminders for iCloud or an account in Settings."
             }
         }

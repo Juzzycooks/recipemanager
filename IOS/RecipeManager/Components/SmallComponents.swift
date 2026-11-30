@@ -229,15 +229,19 @@ private func errorAlertTitle(for message: String?) -> String {
     return "That didn't work"
 }
 
-/// A vertical ScrollView whose content is exactly as wide as the screen and which never bounces sideways,
-/// so a page can't be dragged aside to show blank space even if one child is too wide.
+/// A vertical ScrollView whose content is exactly as wide as the space the page is given and which never bounces
+/// sideways, so a page can't be dragged aside to show blank space even if one child is too wide.
+/// The width is measured with a GeometryReader rather than `containerRelativeFrame`, which resolves to the whole
+/// screen when the page is one column of several (cook mode's step beside the checklist on iPad) and overflowed it.
 struct VerticalScroll<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        ScrollView {
-            content().containerRelativeFrame(.horizontal)
+        GeometryReader { proxy in
+            ScrollView {
+                content().frame(width: proxy.size.width)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }

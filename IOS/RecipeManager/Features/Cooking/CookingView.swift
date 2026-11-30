@@ -22,6 +22,9 @@ enum CookFonts {
     static let label = Font.custom("Alegreya-MediumItalic", size: 20, relativeTo: .headline)
     static let ingredient = Font.custom("Alegreya-Regular", size: 21, relativeTo: .title3)
     static let finish = Font.custom("Alegreya-BoldItalic", size: 34, relativeTo: .largeTitle)
+    /// iPad: the step is read from further away, across the bench.
+    static let numeralWide = Font.custom("Alegreya-BoldItalic", size: 96, relativeTo: .largeTitle)
+    static let stepWide = Font.custom("Alegreya-Regular", size: 34, relativeTo: .title2)
 }
 
 /// What the cook added on the finish panel: a note and a photo (JPEG), both optional.
@@ -36,6 +39,9 @@ struct CookFinish: Sendable, Equatable {
 struct CookingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPad (regular width): the step and the ingredient checklist side by side, so there are no page tabs.
+    private var isWide: Bool { sizeClass == .regular }
     let recipe: RecipeDetail
     var units: UnitSystem = .original
     /// The recipe page's ½× / 1× / 2× / 3× choice; ingredient amounts are scaled, then converted. Method text isn't scaled (as on the web).
@@ -77,17 +83,25 @@ struct CookingView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            pageTabs
+            if !isWide { pageTabs }
             if handsFree.isEnabled { handsFreeBar }
             if timer.isActive { CookTimerStack { showingTimer = true } }
-            ZStack {
-                switch page {
-                case .steps: stepsPage
-                case .ingredients: ingredientsPage
+            if isWide {
+                HStack(spacing: 0) {
+                    stepsPage.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    Rectangle().fill(CookColors.raised).frame(width: 1).accessibilityHidden(true)
+                    ingredientsPanel
                 }
+            } else {
+                ZStack {
+                    switch page {
+                    case .steps: stepsPage
+                    case .ingredients: ingredientsPage
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
             bottomBar
         }
         .background(CookColors.ground.ignoresSafeArea())
@@ -111,6 +125,8 @@ struct CookingView: View {
             if finished && !logged { logged = true; onFinished(CookFinish()) }
         }
         .onChange(of: scenePhase) { handsFree.setForeground(scenePhase == .active) }
+        // The wide layout always shows the steps (the ingredients are beside them).
+        .onChange(of: isWide, initial: true) { if isWide { page = .steps } }
         .alert(item: $handsFree.notice) { notice in voiceAlert(notice) }
         .sheet(isPresented: $showingVoiceHelp) { VoiceHelpSheet(readsStepsAloud: $handsFree.readsStepsAloud) }
         .sheet(isPresented: $showingTimer) {
@@ -142,6 +158,7 @@ struct CookingView: View {
                         .background(CookColors.raised, in: RoundedRectangle(cornerRadius: 4))
                         .contentShape(Rectangle())
                 }
+                .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close cook mode")
                 Spacer(minLength: Spacing.xs)
                 Text(steps.isEmpty ? recipe.title : "Step \(index + 1) of \(steps.count)")
@@ -220,9 +237,9 @@ struct CookingView: View {
         return VStack(alignment: .leading, spacing: Spacing.l) {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let section { Text(section).font(CookFonts.label).foregroundStyle(CookColors.muted) }
-                Text("\(step.number)").font(CookFonts.numeral).foregroundStyle(CookColors.ember)
+                Text("\(step.number)").font(isWide ? CookFonts.numeralWide : CookFonts.numeral).foregroundStyle(CookColors.ember)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                Text(text).font(CookFonts.step).foregroundStyle(CookColors.text).lineSpacing(8)
+                Text(text).font(isWide ? CookFonts.stepWide : CookFonts.step).foregroundStyle(CookColors.text).lineSpacing(isWide ? 10 : 8)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .ignore)
@@ -271,7 +288,8 @@ struct CookingView: View {
                 }
             }
         }
-        .padding(.horizontal, Spacing.screen).padding(.vertical, Spacing.l)
+        .padding(.horizontal, isWide ? Spacing.xxl : Spacing.screen).padding(.vertical, isWide ? Spacing.xl : Spacing.l)
+        .frame(maxWidth: isWide ? ReadableWidth.column + 2 * Spacing.xxl : .infinity, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -335,6 +353,32 @@ struct CookingView: View {
         }
     }
 
+    /// The wide layout's right-hand column: the whole checklist, always in reach while the step is showing.
+    private var ingredientsPanel: some View {
+        let total = recipe.ingredientSections.reduce(0) { $0 + $1.lines.count }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Ingredients").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if total > 0 {
+                    Text("\(checked.count) of \(total)").font(.subheadline.monospacedDigit()).foregroundStyle(CookColors.muted)
+                        .accessibilityLabel("\(checked.count) of \(total) ticked")
+                }
+            }
+            .padding(.horizontal, Spacing.screen).frame(minHeight: 52)
+            .overlay(alignment: .bottom) { Rectangle().fill(CookColors.raised).frame(height: 1) }
+            if total == 0 {
+                Text("No ingredients listed.").font(.body).foregroundStyle(CookColors.muted).padding(Spacing.screen)
+                Spacer(minLength: 0)
+            } else {
+                ingredientsPage
+            }
+        }
+        .frame(width: 380)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(CookColors.bar.opacity(0.5))
+    }
+
     private func ingredientRow(key: String, line: String) -> some View {
         let isOn = checked.contains(key)
         return Button {
@@ -376,6 +420,7 @@ struct CookingView: View {
                 Button { advance(-1) } label: { Label("Previous", systemImage: "arrow.left") }
                     .buttonStyle(CookBarButtonStyle(filled: false))
                     .disabled(index == 0)
+                    .keyboardShortcut(.leftArrow, modifiers: [])
                     .accessibilityLabel("Previous step")
                 Button { isLast ? finish() : advance(1) } label: {
                     Label(isLast ? "Done" : "Next", systemImage: isLast ? "checkmark" : "arrow.right")
@@ -383,6 +428,7 @@ struct CookingView: View {
                 }
                 .buttonStyle(CookBarButtonStyle(filled: true))
                 .disabled(steps.isEmpty)
+                .keyboardShortcut(.rightArrow, modifiers: [])
                 .accessibilityLabel(isLast ? "Finish cooking" : "Next step")
             }
         }
@@ -469,14 +515,14 @@ struct CookingView: View {
         switch notice {
         case .denied:
             return Alert(title: Text("Hands-free needs the microphone"),
-                         message: Text("Turn on Microphone and Speech Recognition for Spoonmate in Settings. Your voice is recognised on this iPhone and never leaves it."),
+                         message: Text("Turn on Microphone and Speech Recognition for Spoonmate in Settings. Your voice is recognised on this \(DeviceName.current) and never leaves it."),
                          primaryButton: .default(Text("Open Settings")) {
                              if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                          },
                          secondaryButton: .cancel(Text("Not now")))
         case .unsupported:
-            return Alert(title: Text("Hands-free isn't available on this iPhone"),
-                         message: Text("It needs speech recognition that runs on the phone itself, which this iPhone or its language doesn't offer. Spoonmate won't send your voice to a server instead."),
+            return Alert(title: Text("Hands-free isn't available on this \(DeviceName.current)"),
+                         message: Text("It needs speech recognition that runs on the device itself, which this \(DeviceName.current) or its language doesn't offer. Spoonmate won't send your voice to a server instead."),
                          dismissButton: .default(Text("OK")))
         case .couldNotStart:
             return Alert(title: Text("Couldn't start listening"),
@@ -584,6 +630,7 @@ struct CookingView: View {
                 if logged { finishedActions } else { finishLog }
             }
             .padding(.horizontal, Spacing.screen).padding(.vertical, Spacing.l)
+            .frame(maxWidth: ReadableWidth.action + 2 * Spacing.screen)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)

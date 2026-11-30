@@ -62,6 +62,7 @@ struct HomeView: View {
     @Environment(AppState.self) private var app
     @State private var model = HomeModel()
     @State private var showingProfile = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage(HomeView.siteNameKey) private var siteName = ""
 
     var body: some View {
@@ -82,6 +83,7 @@ struct HomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Add recipe", systemImage: "plus") { app.showingAdd = true }
+                    .keyboardShortcut("n")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingProfile = true } label: { AvatarView(name: session.user?.username ?? "", size: 30) }
@@ -114,6 +116,17 @@ struct HomeView: View {
             SectionHeader(title: model.filter == .favorites ? "Favorites" : "Newest")
             if model.picks.isEmpty && model.hasLoaded {
                 Text(emptyMessage).font(.subheadline).foregroundStyle(AppColors.textSecondary).screenPadding().padding(.vertical, Spacing.m)
+            } else if sizeClass == .regular {
+                // iPad: the shelf is wide enough to lay the newest out as a grid rather than a strip to swipe.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: Spacing.s, alignment: .top)], spacing: Spacing.s) {
+                    ForEach(model.picks) { recipe in
+                        NavigationLink(value: AppRoute.recipe(recipe.id)) {
+                            RecipeCard(recipe: recipe) { Task { await model.toggleFavorite(recipe, session) } }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .screenPadding()
             } else {
                 RecipeCarousel(recipes: model.picks) { recipe in Task { await model.toggleFavorite(recipe, session) } }
             }
@@ -129,6 +142,7 @@ struct HomeView: View {
                 LibraryRow(title: title, systemImage: favorites ? "heart" : "book.closed", detail: model.total.map { "\($0)" })
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: sizeClass == .regular ? ReadableWidth.action : .infinity, alignment: .leading)
             .screenPadding()
             .accessibilityLabel(model.total.map { "\(title), \($0) \(favorites ? "favorite" : "recipe")\($0 == 1 ? "" : "s")" } ?? title)
             .accessibilityIdentifier("home.allRecipes")
@@ -152,7 +166,7 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: Spacing.s) {
                         ForEach(model.collections) { c in
-                            NavigationLink(value: AppRoute.collection(c.id)) { CollectionCard(collection: c).frame(width: 128) }
+                            NavigationLink(value: AppRoute.collection(c.id)) { CollectionCard(collection: c).frame(width: sizeClass == .regular ? 180 : 128) }
                                 .buttonStyle(.plain)
                         }
                     }

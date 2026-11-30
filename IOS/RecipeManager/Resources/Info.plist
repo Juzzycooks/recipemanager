@@ -51,7 +51,7 @@
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Spoonmate adds your shopping list to a Reminders list called “Spoonmate shopping”, and ticks items off there when you tick them in the app.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Hands-free cook mode turns what you say into commands. This happens on your iPhone; your voice is never sent anywhere.</string>
+	<string>Hands-free cook mode turns what you say into commands. This happens on your device; your voice is never sent anywhere.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIAppFonts</key>
@@ -70,6 +70,13 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

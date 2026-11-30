@@ -28,6 +28,7 @@ struct OnboardingView: View {
             }
             .multilineTextAlignment(.center)
             .screenPadding()
+            .frame(maxWidth: ReadableWidth.action)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(AppColors.background.ignoresSafeArea())
             .navigationDestination(isPresented: $showingSignIn) { SignInView() }

@@ -8,6 +8,9 @@ struct RecipeDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPad (and other regular-width windows): ingredients and method side by side instead of behind tabs.
+    private var isWide: Bool { sizeClass == .regular }
     @State private var model: RecipeDetailModel
     @State private var tab = DetailTab.ingredients
     @State private var picked: Set<String> = []
@@ -95,6 +98,7 @@ struct RecipeDetailView: View {
     /// A letter tile is a band, not a picture, so it stays short.
     private func heroHeight(hasPhoto: Bool) -> CGFloat {
         if typeSize.isAccessibilitySize { return hasPhoto ? 200 : 150 }
+        if isWide { return hasPhoto ? 420 : 200 }
         if typeSize >= .xxLarge { return hasPhoto ? 280 : 180 }
         return hasPhoto ? 340 : 200
     }
@@ -114,6 +118,7 @@ struct RecipeDetailView: View {
             metaRow(r)
             if !r.description.isEmpty {
                 Text(r.description).font(AppTypography.note).foregroundStyle(AppColors.textSecondary)
+                    .frame(maxWidth: ReadableWidth.column, alignment: .leading)
             }
             RatingView(rating: r.avgRating, count: r.ratingCount) { score in Task { await model.rate(score, session) } }
                 .padding(.vertical, -Spacing.xs)   // the 44pt star targets need no extra air around them
@@ -121,11 +126,15 @@ struct RecipeDetailView: View {
             if !r.categories.isEmpty {
                 Text(r.categories.map(\.name).joined(separator: " · ")).font(.footnote.weight(.semibold)).foregroundStyle(AppColors.primary)
             }
-            tabs
-            switch tab {
-            case .ingredients: ingredients(r)
-            case .steps: steps(r)
-            case .notes: notes(r)
+            if isWide {
+                spread(r)
+            } else {
+                tabs
+                switch tab {
+                case .ingredients: ingredients(r)
+                case .steps: steps(r)
+                case .notes: notes(r)
+                }
             }
         }
         .screenPadding().padding(.top, Spacing.l).padding(.bottom, Spacing.xl)
@@ -162,6 +171,39 @@ struct RecipeDetailView: View {
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(AppColors.rule).frame(height: 1) }
+    }
+
+    /// The wide layout, like an open cookbook: ingredients in a narrower column beside the method, notes beneath.
+    private func spread(_ r: RecipeDetail) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xxl) {
+            HStack(alignment: .top, spacing: Spacing.xl) {
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    columnHeading("Ingredients")
+                    ingredients(r)
+                }
+                .frame(minWidth: 280, idealWidth: 380, maxWidth: 420, alignment: .leading)
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    columnHeading("Method")
+                    steps(r)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                columnHeading("Notes")
+                notes(r)
+            }
+            .frame(maxWidth: ReadableWidth.column, alignment: .leading)
+        }
+        .padding(.top, Spacing.xs)
+    }
+
+    /// A column's name over a rule, standing in for the tab row of the narrow layout.
+    private func columnHeading(_ title: String) -> some View {
+        Text(title).font(AppTypography.title3).foregroundStyle(AppColors.textPrimary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, Spacing.xs)
+            .overlay(alignment: .bottom) { Rectangle().fill(AppColors.primary).frame(height: 2) }
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: Tab content

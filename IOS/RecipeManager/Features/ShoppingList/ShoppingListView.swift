@@ -226,6 +226,7 @@ struct ShoppingListView: View {
         }
         .appBackground()
         .listStyle(.insetGrouped)
+        .readableListMargins()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Shopping list")
         .toolbar {
