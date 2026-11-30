@@ -5,9 +5,9 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 
 ## Conventions
 
-- **Auth:** `Authorization: Bearer <token>`. Get a token from `POST /auth/login` (or `/auth/setup` on a fresh server). Tokens are stored hashed, never expire, and are revoked by `POST /auth/logout` or `DELETE /auth/tokens/{id}`. Changing a password signs out the other devices. Cookie sessions are ignored, so CSRF does not apply.
+- **Auth:** `Authorization: Bearer <token>`. Get a token from `POST /auth/login` (or `/auth/setup` on a fresh server). Tokens are stored hashed and expire after 90 days without use (each use extends them; a request with an expired token gets `401` `token_expired`). They are revoked by `POST /auth/logout` or `DELETE /auth/tokens/{id}`. Any password change or reset (yours, or an admin setting it) signs out every other device and browser session; the device that changed it stays signed in. Cookie sessions are ignored, so CSRF does not apply.
 - **Bodies:** JSON (`Content-Type: application/json`). Endpoints that take files use `multipart/form-data`; recipe and collection create/update accept multipart too.
-- **Errors:** `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `validation` 422, `conflict` 409, `rate_limited` 429, plus `import_failed`, `no_caption`, `ocr_unavailable`, `restore_failed`, `setup_required`.
+- **Errors:** `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 401, `token_expired` 401, `forbidden` 403, `not_found` 404, `validation` 422, `conflict` 409, `rate_limited` 429, plus `import_failed`, `no_caption`, `ocr_unavailable`, `restore_failed`, `setup_required`.
 - **Lists:** `{"items": [...]}`. Recipes add `page`, `per_page` (max 100), `total`, `pages`.
 - **Dates:** ISO 8601 UTC (`2026-10-01T09:30:00+00:00`); plan days are `YYYY-MM-DD`.
 - **Images:** `image_url` / `thumb_url` are a path on this server (`/admin/uploads/...`, no token needed) or an absolute `https://` link. Empty string means no picture (show a letter tile).
@@ -33,7 +33,7 @@ Code: `routes/api_v1.py`. Tests: `tests/test_api_v1.py`.
 | | |
 |---|---|
 | `POST /auth/logout` | revoke this token |
-| `GET /auth/tokens`, `DELETE /auth/tokens/{id}` | list / revoke devices |
+| `GET /auth/tokens`, `DELETE /auth/tokens/{id}` | list (`id, name, created_at, last_used_at, expires_at, current`) / revoke devices |
 | `GET /me`, `PATCH /me` | `{email}` |
 | `POST /me/password` | `{current_password, new_password}` |
 | `DELETE /me` | `{password}` deletes your account and everything you added; 422 for the last admin |

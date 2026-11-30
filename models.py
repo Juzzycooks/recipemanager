@@ -27,6 +27,8 @@ class User(UserMixin, db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     # The household whose shopping list this user shares (see households.py); None = their own list.
     household_id = db.Column(db.Integer, db.ForeignKey("household.id"), nullable=True)
+    # Part of the login session id (see get_id). Bumping it signs the account out of every browser.
+    session_version = db.Column(db.Integer, nullable=False, default=1)
     recipes = db.relationship("Recipe", backref="author", lazy=True,
                               cascade="all, delete-orphan")
 
@@ -35,6 +37,10 @@ class User(UserMixin, db.Model):
 
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
+
+    def get_id(self):
+        """Flask-Login session id: "<id>:<session_version>", so a bumped version ends old sessions."""
+        return f"{self.id}:{self.session_version or 1}"
 
 
 class Household(db.Model):
@@ -255,6 +261,17 @@ class ApiToken(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     last_used_at = db.Column(db.DateTime, nullable=True)
     user = db.relationship("User", backref=db.backref("api_tokens", cascade="all, delete-orphan"))
+
+
+def revoke_all_access(user, keep_token_id=None):
+    """Sign the user out everywhere: bump session_version (ends every browser session) and delete
+    their API tokens, except keep_token_id (the device making the change). The caller commits;
+    to keep the current browser signed in, call login_user(user) again after the commit."""
+    user.session_version = (user.session_version or 1) + 1
+    q = ApiToken.query.filter(ApiToken.user_id == user.id)
+    if keep_token_id is not None:
+        q = q.filter(ApiToken.id != keep_token_id)
+    q.delete(synchronize_session="fetch")
 
 
 # ── Cook photo files follow their CookLog row ──

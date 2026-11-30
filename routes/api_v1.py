@@ -18,7 +18,7 @@ import households
 from images import delete_image
 from models import (
     ApiToken, Calculator, Category, Collection, Comment, CookLog, ExtraShare, Favorite,
-    MealPlan, Rating, Recipe, ShoppingListItem, SiteSetting, User, db,
+    MealPlan, Rating, Recipe, ShoppingListItem, SiteSetting, User, db, revoke_all_access,
 )
 from links import clean_http_url, external_url
 from units import unit_ingredients
@@ -31,6 +31,7 @@ MAX_ITEM_LEN = 300
 MAX_BULK_URLS = 50
 MAX_PLAN_DAYS = 92
 TOKEN_TOUCH_INTERVAL = timedelta(hours=1)
+TOKEN_IDLE_LIFETIME = timedelta(days=90)  # sliding: a token unused for this long expires
 
 
 # ── Errors, auth, request helpers ──
@@ -96,6 +97,10 @@ def api_auth(admin=False):
             if token is None:
                 raise ApiError("unauthorized", "That token is invalid or has been revoked.", 401)
             last = _aware(token.last_used_at)
+            if _now() - (last or _aware(token.created_at) or _now()) > TOKEN_IDLE_LIFETIME:
+                db.session.delete(token)
+                db.session.commit()
+                raise ApiError("token_expired", "That sign-in has expired. Sign in again.", 401)
             if last is None or _now() - last > TOKEN_TOUCH_INTERVAL:
                 token.last_used_at = _now()
                 db.session.commit()
@@ -381,7 +386,8 @@ def logout():
 def list_tokens():
     tokens = ApiToken.query.filter_by(user_id=me().id).order_by(ApiToken.created_at.desc()).all()
     return jsonify(items=[{"id": t.id, "name": t.name, "created_at": _iso(t.created_at),
-                           "last_used_at": _iso(t.last_used_at), "current": t.id == g.api_token.id}
+                           "last_used_at": _iso(t.last_used_at), "current": t.id == g.api_token.id,
+                           "expires_at": _iso(_aware(t.last_used_at or t.created_at) + TOKEN_IDLE_LIFETIME)}
                           for t in tokens])
 
 
@@ -468,8 +474,7 @@ def change_password():
     if problem:
         raise ApiError("validation", problem, 422)
     me().set_password(new_pw)
-    # Sign out every other device
-    ApiToken.query.filter(ApiToken.user_id == me().id, ApiToken.id != g.api_token.id).delete()
+    revoke_all_access(me(), keep_token_id=g.api_token.id)  # every browser and other device signs out
     db.session.commit()
     return _no_content()
 
@@ -1821,8 +1826,7 @@ def admin_update_user(user_id):
         if problem:
             raise ApiError("validation", problem, 422)
         user.set_password(b.text("new_password"))
-        ApiToken.query.filter(ApiToken.user_id == user.id,
-                              ApiToken.id != (g.api_token.id if user.id == me().id else -1)).delete()
+        revoke_all_access(user, keep_token_id=g.api_token.id if user.id == me().id else None)
     db.session.commit()
     return jsonify(_user_full(user))
 
@@ -1835,6 +1839,7 @@ def admin_delete_user(user_id):
         raise ApiError("validation", "You can't delete yourself.", 422)
     ShoppingListItem.query.filter_by(user_id=user.id).delete()
     households.leave(user)
+    revoke_all_access(user)
     db.session.delete(user)  # ORM delete so the cascades fire
     db.session.commit()
     return _no_content()

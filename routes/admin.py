@@ -1,8 +1,8 @@
 import secrets
 from functools import wraps
 from flask import Blueprint, render_template, redirect, url_for, flash, request
-from flask_login import login_required, current_user
-from models import db, User, Category, Recipe, Calculator, SiteSetting
+from flask_login import login_required, current_user, login_user
+from models import db, User, Category, Recipe, Calculator, SiteSetting, revoke_all_access
 from links import clean_http_url, clean_image_ref
 from mailer import send_welcome_email
 from routes.auth import find_user
@@ -136,7 +136,10 @@ def edit_user(user_id):
                 flash("Password must contain both letters and numbers.", "error")
                 return redirect(url_for("admin.edit_user", user_id=user_id))
             user.set_password(new_pass)
+            revoke_all_access(user)  # signs them out of every browser and the app
         db.session.commit()
+        if new_pass and user.id == current_user.id:
+            login_user(user)  # keep this browser signed in
         flash(f"User '{user.username}' updated.", "success")
         return redirect(url_for("admin.dashboard"))
     return render_template("admin/user_form.html", user=user)
@@ -155,6 +158,7 @@ def delete_user(user_id):
     ShoppingListItem.query.filter_by(user_id=user.id).delete()
     from households import leave
     leave(user)  # hand the household on (or remove it) before the account goes
+    revoke_all_access(user)
     # ORM delete so cascades fire: the user's recipes (and those recipes'
     # ratings/comments/favorites/meal plans from ALL users), plus the user's
     # own ratings/comments/favorites/meal plans/cook logs/collections.

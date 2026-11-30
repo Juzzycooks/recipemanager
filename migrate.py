@@ -239,6 +239,13 @@ def migrate(db_path):
                 print("Migration: Added 'household_id' column to user table")
             except sqlite3.OperationalError:
                 pass
+        # Session revocation: part of the login cookie, bumped on password changes
+        if "session_version" not in user_cols:
+            try:
+                cursor.execute("ALTER TABLE user ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+                print("Migration: Added 'session_version' column to user table")
+            except sqlite3.OperationalError:
+                pass
 
     if "shopping_list_item" in existing_tables:
         shop_cols = get_existing_columns(cursor, "shopping_list_item")

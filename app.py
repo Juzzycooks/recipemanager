@@ -172,7 +172,15 @@ def create_app():
 
     @login_manager.user_loader
     def load_user(user_id):
-        return db.session.get(User, int(user_id))
+        # Session ids are "<id>:<session_version>" (User.get_id). A bare id is from before
+        # session revocation and is refused, so those browsers sign in once more.
+        uid, sep, version = (user_id or "").partition(":")
+        if not sep or not uid.isdigit() or not version.isdigit():
+            return None
+        user = db.session.get(User, int(uid))
+        if user is None or (user.session_version or 1) != int(version):
+            return None
+        return user
 
     from routes.auth import auth_bp
     from routes.recipes import recipes_bp

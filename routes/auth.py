@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from flask import Blueprint, render_template, redirect, url_for, flash, request, session, current_app
 from flask_login import login_user, logout_user, login_required, current_user
-from models import db, User, LoginAttempt, PasswordResetToken
+from models import db, User, LoginAttempt, PasswordResetToken, revoke_all_access
 import households
 from links import external_url
 
@@ -189,9 +189,13 @@ def profile():
             if pw_error:
                 flash(pw_error, "error")
                 return redirect(url_for("auth.profile"))
-            current_user.set_password(new_pw)
+            user = current_user._get_current_object()
+            user.set_password(new_pw)
+            revoke_all_access(user)  # other browsers and every app sign-in end here
             db.session.commit()
-            flash("Password changed.", "success")
+            login_user(user)         # ...but this browser stays signed in
+            session.permanent = True
+            flash("Password changed. You've been signed out everywhere else.", "success")
             return redirect(url_for("auth.profile"))
 
         if action.startswith("household_"):
@@ -293,6 +297,7 @@ def reset_password(token):
             return redirect(url_for("auth.reset_password", token=token))
         user = db.session.get(User, prt.user_id)
         user.set_password(new_pw)
+        revoke_all_access(user)  # a stolen session or app token doesn't survive a reset
         prt.used = True
         # Invalidate any other outstanding tokens for this user
         PasswordResetToken.query.filter_by(user_id=user.id, used=False)\
