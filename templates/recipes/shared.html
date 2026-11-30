@@ -15,7 +15,7 @@
         {% if recipe.image_url.startswith('http') %}
     <meta property="og:image" content="{{ recipe.image_url }}">
         {% else %}
-    <meta property="og:image" content="{{ request.host_url }}admin/uploads/{{ recipe.image_url }}">
+    <meta property="og:image" content="{{ site_root() }}/admin/uploads/{{ recipe.image_url }}">
         {% endif %}
     {% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/fonts.css', v=asset_v) }}">

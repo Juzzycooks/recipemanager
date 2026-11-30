@@ -65,7 +65,24 @@ def create_app():
     # request.remote_addr reflects the real client IP (X-Forwarded-For).
     if os.environ.get("TRUSTED_PROXY", "").lower() in ("1", "true", "yes"):
         from werkzeug.middleware.proxy_fix import ProxyFix
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+        # x_host=0: NPM passes a client-supplied X-Forwarded-Host through untouched.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)
+
+    # ── Public URL (recommended when exposed) ──
+    # PUBLIC_URL=https://recipes.example.com pins emailed and shared links to that origin and
+    # makes Flask reject any other Host header with 400. ALLOWED_HOSTS adds extra names
+    # (comma-separated, e.g. a LAN hostname or IP). localhost and 127.0.0.1 stay allowed so the
+    # container healthcheck keeps working. Unset: links follow the request's Host as before.
+    public_url = os.environ.get("PUBLIC_URL", "").strip()
+    if public_url:
+        from links import parse_public_url
+        scheme, public_host, public_origin = parse_public_url(public_url)
+        app.config["PUBLIC_URL"] = public_origin
+        app.config["PREFERRED_URL_SCHEME"] = scheme
+        extra_hosts = [h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()]
+        app.config["TRUSTED_HOSTS"] = list(dict.fromkeys([public_host, "localhost", "127.0.0.1", *extra_hosts]))
+    else:
+        app.config["PUBLIC_URL"] = ""
 
     # ── Session security ──
     # Set COOKIE_SECURE=1 when serving over HTTPS
@@ -193,6 +210,9 @@ def create_app():
 
         from units import unit_ingredients
         return dict(get_setting=get_setting, app_name=app_name, asset_v=asset_v, unit_ingredients=unit_ingredients)
+
+    from links import external_url, site_root
+    app.jinja_env.globals.update(external_url=external_url, site_root=site_root)
 
     @app.template_filter('recipe_image')
     def recipe_image_filter(image_url):

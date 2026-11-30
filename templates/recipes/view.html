@@ -49,7 +49,7 @@
                     {% if recipe.share_token %}
                     <p class="menu-label">Public link</p>
                     <div class="share-row">
-                        <input type="text" id="share-url" value="{{ url_for('recipes.view_shared', token=recipe.share_token, _external=True) }}" readonly aria-label="Public link">
+                        <input type="text" id="share-url" value="{{ external_url('recipes.view_shared', token=recipe.share_token) }}" readonly aria-label="Public link">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="copyShareLink()">Copy link</button>
                     </div>
                     <p class="menu-note">Anyone with this link can view this recipe without logging in.</p>

@@ -26,7 +26,7 @@
     <div class="tool-bar-inner">
         <div class="grow">
             <label for="share-url">Public link (no login required)</label>
-            <input type="text" id="share-url" value="{{ url_for('collections.view_shared', token=collection.public_url_token, _external=True) }}" readonly onclick="this.select()">
+            <input type="text" id="share-url" value="{{ external_url('collections.view_shared', token=collection.public_url_token) }}" readonly onclick="this.select()">
         </div>
         <div class="row-tools">
             <button type="button" id="copy-link" class="btn btn-secondary btn-sm">Copy link</button>

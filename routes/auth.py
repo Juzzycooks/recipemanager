@@ -7,6 +7,7 @@ from flask import Blueprint, render_template, redirect, url_for, flash, request,
 from flask_login import login_user, logout_user, login_required, current_user
 from models import db, User, LoginAttempt, PasswordResetToken
 import households
+from links import external_url
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -256,7 +257,7 @@ def forgot_password():
                     user_id=user.id, token_hash=_hash_token(token)))
                 db.session.commit()
                 from mailer import send_password_reset_email
-                reset_url = url_for("auth.reset_password", token=token, _external=True)
+                reset_url = external_url("auth.reset_password", token=token)
                 send_password_reset_email(user.email, user.username, reset_url)
         # Same message whether or not the account exists (no enumeration)
         flash("If an account exists with that email, a reset link has been sent.", "success")

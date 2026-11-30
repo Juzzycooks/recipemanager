@@ -21,7 +21,7 @@ sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals">
 {% if share %}
 <div class="row-tools">
 <label for="share-url" class="sr-only">Public link</label>
-<input type="text" id="share-url" class="share-input" value="{{ url_for('extras.view_shared', token=share.token, _external=True) }}" readonly>
+<input type="text" id="share-url" class="share-input" value="{{ external_url('extras.view_shared', token=share.token) }}" readonly>
 <button type="button" class="btn btn-secondary btn-sm" onclick="copyShareLink()">Copy link</button>
 <form method="POST" action="{{ url_for('extras.remove_share_link', slug=page.slug) }}" class="inline-form">
 <button type="submit" class="btn btn-danger btn-sm">Remove link</button>

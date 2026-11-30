@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, render_template, redirect, url_for, flash, request, jsonify, abort, make_response
 from flask_login import login_required, current_user
 from models import db, Recipe, MealPlan, ShoppingListItem, Favorite, SiteSetting
+from links import external_url
 
 mealplan_bp = Blueprint("mealplan", __name__, url_prefix="/mealplan")
 
@@ -133,7 +134,7 @@ def index():
     
     recipes = Recipe.query.order_by(Recipe.title).all()
     share_token = _get_share_token(current_user.id)
-    share_url = (url_for("mealplan.view_shared", token=share_token, _external=True)
+    share_url = (external_url("mealplan.view_shared", token=share_token)
                  if share_token else "")
 
     return render_template("mealplan/index.html", 
@@ -152,7 +153,7 @@ def export_ics():
     offset = max(-520, min(520, request.args.get("week", 0, type=int)))
     week = _get_week_dates(date.today() + timedelta(weeks=offset))
     body = build_ics(plans_between(current_user.id, week[0], week[-1]),
-                     lambda r: url_for("recipes.view", recipe_id=r.id, _external=True))
+                     lambda r: external_url("recipes.view", recipe_id=r.id))
     return ics_response(body, f"meal-plan-{week[0].isoformat()}.ics")
 
 

@@ -2,7 +2,9 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
-from flask import current_app, request
+from flask import current_app
+
+from links import site_root
 
 
 def send_welcome_email(to_email, username, password):
@@ -12,7 +14,7 @@ def send_welcome_email(to_email, username, password):
         return False
 
     # Get the site URL
-    site_url = request.url_root.rstrip('/')
+    site_url = site_root()
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "Welcome to Spoonmate"
@@ -139,7 +141,7 @@ def send_recipe_email(to_email, recipe, sender_name):
     if not cfg.get("SMTP_HOST") or not to_email:
         return False
 
-    site_url = request.url_root.rstrip('/')
+    site_url = site_root()
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = f"Recipe: {recipe.title}"

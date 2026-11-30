@@ -20,6 +20,7 @@ from models import (
     ApiToken, Calculator, Category, Collection, Comment, CookLog, ExtraShare, Favorite,
     MealPlan, Rating, Recipe, ShoppingListItem, SiteSetting, User, db,
 )
+from links import external_url
 from units import unit_ingredients
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
@@ -252,7 +253,7 @@ def _recipe_detail(r):
         ingredients=r.ingredients or "", instructions=r.instructions or "", notes=r.notes or "",
         source_url=r.source_url or "",
         ingredient_sections=_sections(r.ingredients), instruction_sections=_sections(r.instructions),
-        share_url=(url_for("recipes.view_shared", token=r.share_token, _external=True)
+        share_url=(external_url("recipes.view_shared", token=r.share_token)
                    if r.share_token else None),
         my_rating=rating.score if rating else None,
         made_count=len(logs), last_made=_iso(logs[0].cooked_at) if logs else None,
@@ -281,7 +282,7 @@ def _collection(c, detail=False):
     out = {"id": c.id, "name": c.name, "description": c.description or "", "slug": c.slug,
            "cover_url": _upload_url(c.cover_image),
            "category": {"id": c.category.id, "name": c.category.name} if c.category else None,
-           "share_url": (url_for("collections.view_shared", token=c.public_url_token, _external=True)
+           "share_url": (external_url("collections.view_shared", token=c.public_url_token)
                          if c.share_token else None),
            "recipe_count": len(c.get_all_recipes()), "created_at": _iso(c.created_at)}
     if detail:
@@ -411,7 +412,7 @@ def forgot_password():
             db.session.commit()
             from mailer import send_password_reset_email
             send_password_reset_email(user.email, user.username,
-                                      url_for("auth.reset_password", token=token, _external=True))
+                                      external_url("auth.reset_password", token=token))
     return jsonify(message="If an account exists with that email, a reset link has been sent.")
 
 
@@ -833,7 +834,7 @@ def share_recipe(recipe_id):
     if not recipe.share_token:
         recipe.share_token = secrets.token_urlsafe(16)
         db.session.commit()
-    return jsonify(share_url=url_for("recipes.view_shared", token=recipe.share_token, _external=True))
+    return jsonify(share_url=external_url("recipes.view_shared", token=recipe.share_token))
 
 
 @api_v1_bp.route("/recipes/<int:recipe_id>/share", methods=["DELETE"])
@@ -1276,7 +1277,7 @@ def share_collection(coll_id):
     if not coll.share_token:
         coll.share_token = secrets.token_urlsafe(16)
         db.session.commit()
-    return jsonify(share_url=url_for("collections.view_shared", token=coll.public_url_token, _external=True))
+    return jsonify(share_url=external_url("collections.view_shared", token=coll.public_url_token))
 
 
 @api_v1_bp.route("/collections/<int:coll_id>/share", methods=["DELETE"])
@@ -1372,7 +1373,7 @@ def get_mealplan():
     token = _get_share_token(me().id)
     return jsonify({"from": first.isoformat(), "to": last.isoformat(),
                     "entries": _plan_entries(me().id, first, last),
-                    "share_url": url_for("mealplan.view_shared", token=token, _external=True) if token else None})
+                    "share_url": external_url("mealplan.view_shared", token=token) if token else None})
 
 
 @api_v1_bp.route("/mealplan", methods=["POST"])
@@ -1454,7 +1455,7 @@ def export_mealplan_ics():
     from routes.mealplan import build_ics, ics_response, plans_between
     first, last = _plan_range()
     body = build_ics(plans_between(me().id, first, last),
-                     lambda r: url_for("recipes.view", recipe_id=r.id, _external=True))
+                     lambda r: external_url("recipes.view", recipe_id=r.id))
     return ics_response(body, f"meal-plan-{first.isoformat()}.ics")
 
 
@@ -1467,7 +1468,7 @@ def share_mealplan():
         token = secrets.token_urlsafe(16)
         db.session.add(SiteSetting(key=f"{_SHARE_PREFIX}{me().id}", value=token))
         db.session.commit()
-    return jsonify(share_url=url_for("mealplan.view_shared", token=token, _external=True))
+    return jsonify(share_url=external_url("mealplan.view_shared", token=token))
 
 
 @api_v1_bp.route("/mealplan/share", methods=["DELETE"])
@@ -1655,7 +1656,7 @@ def _extra(page):
     return {"slug": page["slug"], "name": page["name"], "description": page["description"],
             "icon": page["icon"], "path": f"/extras/{page['slug']}",
             "file_url": f"/static/{page['file']}",
-            "share_url": url_for("extras.view_shared", token=share.token, _external=True) if share else None}
+            "share_url": external_url("extras.view_shared", token=share.token) if share else None}
 
 
 @api_v1_bp.route("/extras")
