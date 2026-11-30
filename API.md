@@ -186,7 +186,11 @@ Invite codes are 8 characters without 0, O, 1, I or L, shown as `ABCD-EFGH`.
 ### Admin (admin tokens only)
 When the site setting **Require two-step sign-in for admins** is on, an admin without it gets `403 mfa_enrolment_required` here until they enrol (`/me/mfa/setup`).
 
-`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`). New users, and users whose password an admin sets (not your own), get `must_change_password: true`, `GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `require_admin_mfa` (422 unless you use two-step sign-in yourself), `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
+`GET/POST /admin/users` (create returns `temp_password` unless it was emailed), `PATCH/DELETE /admin/users/{id}` (`username`, `email`, `is_admin`, `new_password`). Each user is the full user object, including `mfa_enabled` and `must_change_password`. New users, and users whose password an admin sets (not your own), get `must_change_password: true`.
+
+`POST /admin/users/{id}/mfa/reset` turns off another user's two-step sign-in (a lost phone and no recovery codes) and signs them out everywhere; returns the updated user. Send `{code}` (your own 6-digit authenticator code, not a recovery code) if you use two-step sign-in, otherwise `{password}` (your own password). Failures count toward the sign-in limiter: 403 `invalid_mfa_code` (wrong code), 403 `invalid_credentials` (wrong password), 429 `rate_limited`, 404 unknown user, 422 `validation` if that user doesn't use two-step sign-in or it's your own account (use `DELETE /me/mfa`).
+
+`GET/PATCH /admin/settings` (`site_name`, `public_show_author`, `require_admin_mfa` (422 unless you use two-step sign-in yourself), `store_name`, `store_search_url` with `{q}`, `logo_file` multipart, `remove_logo`).
 
 ## Not in the API (yet)
 

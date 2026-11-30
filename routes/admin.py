@@ -173,47 +173,53 @@ def delete_user(user_id):
     return redirect(url_for("admin.dashboard"))
 
 
-@admin_bp.route("/users/<int:user_id>/reset-mfa", methods=["POST"])
-@admin_required
-def reset_user_mfa(user_id):
-    """Turn off someone's two-step sign-in (a lost phone and no recovery codes). Needs the admin's own
-    authenticator code, or their password if they don't use two-step sign-in themselves."""
+def reset_mfa_for(admin, user, confirm, ip):
+    """Turn off `user`'s two-step sign-in on behalf of `admin` (shared by the web page and the API).
+    `confirm` is the admin's own authenticator code if they use two-step sign-in, otherwise their password.
+    Failures count toward the sign-in limiter. Returns "ok", "self", "not_enabled", "limited",
+    "wrong_code" or "wrong_password". On "ok" the user is signed out everywhere and the change committed."""
     from flask import current_app
-    from routes.auth import _is_rate_limited, _record_attempt
-    user = User.query.get_or_404(user_id)
-    back = redirect(url_for("admin.edit_user", user_id=user.id))
-    if user.id == current_user.id:
-        flash("Turn your own two-step sign-in off on your profile page.", "error")
-        return back
+    from routes.auth import _is_rate_limited, _record_attempt, recheck_password
+    if user.id == admin.id:
+        return "self"
     if not user.mfa_enabled:
-        flash(f"'{user.username}' doesn't use two-step sign-in.", "error")
-        return back
-    ip = request.remote_addr or "unknown"
-    if _is_rate_limited(ip, current_user.username):
-        flash("Too many tries. Wait a few minutes, then try again.", "error")
-        return back
-    admin = current_user._get_current_object()
-    confirm = request.form.get("confirm", "")
+        return "not_enabled"
+    if _is_rate_limited(ip, admin.username):
+        return "limited"
     if admin.mfa_enabled:
-        ok = mfa.check_second_factor(admin, confirm, allow_recovery=False)
-        problem = "That code didn't work. Enter the newest code from your authenticator app."
-        if not ok:
+        if not mfa.check_second_factor(admin, confirm, allow_recovery=False):
             _record_attempt(ip, admin.username)
+            return "wrong_code"
     else:
-        from routes.auth import recheck_password
-        ok = recheck_password(admin, confirm, ip) == "ok"  # counts a failure itself
-        problem = "That isn't your password. Try again."
-    if not ok:
-        flash(problem, "error")
-        return back
+        result = recheck_password(admin, confirm, ip)  # counts a failure itself
+        if result != "ok":
+            return "limited" if result == "limited" else "wrong_password"
     mfa.disable(user)
     revoke_all_access(user)
     db.session.commit()
     current_app.logger.warning("Admin %r reset two-step sign-in for user %r (id %s)",
                                admin.username, user.username, user.id)
-    flash(f"Two-step sign-in reset for '{user.username}'. They've been signed out and can set it up again "
-          "from their profile.", "success")
-    return redirect(url_for("admin.dashboard"))
+    return "ok"
+
+
+@admin_bp.route("/users/<int:user_id>/reset-mfa", methods=["POST"])
+@admin_required
+def reset_user_mfa(user_id):
+    """Turn off someone's two-step sign-in (a lost phone and no recovery codes). Needs the admin's own
+    authenticator code, or their password if they don't use two-step sign-in themselves."""
+    user = User.query.get_or_404(user_id)
+    result = reset_mfa_for(current_user._get_current_object(), user, request.form.get("confirm", ""),
+                           request.remote_addr or "unknown")
+    if result == "ok":
+        flash(f"Two-step sign-in reset for '{user.username}'. They've been signed out and can set it up again "
+              "from their profile.", "success")
+        return redirect(url_for("admin.dashboard"))
+    flash({"self": "Turn your own two-step sign-in off on your profile page.",
+           "not_enabled": f"'{user.username}' doesn't use two-step sign-in.",
+           "limited": "Too many tries. Wait a few minutes, then try again.",
+           "wrong_code": "That code didn't work. Enter the newest code from your authenticator app.",
+           "wrong_password": "That isn't your password. Try again."}[result], "error")
+    return redirect(url_for("admin.edit_user", user_id=user.id))
 
 
 # ── Category Management ──

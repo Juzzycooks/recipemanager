@@ -1962,6 +1962,31 @@ def admin_delete_user(user_id):
     return _no_content()
 
 
+@api_v1_bp.route("/admin/users/<int:user_id>/mfa/reset", methods=["POST"])
+@api_auth(admin=True)
+def admin_reset_user_mfa(user_id):
+    """Turn off another user's two-step sign-in (a lost phone and no recovery codes) and sign them out
+    everywhere. Send `code` (the admin's own authenticator code) if the admin uses two-step sign-in,
+    otherwise `password` (the admin's password)."""
+    from routes.admin import reset_mfa_for
+    user = User.query.get_or_404(user_id)
+    b = Body()
+    admin = me()
+    confirm = b.text("code") if admin.mfa_enabled else b.get("password")
+    result = reset_mfa_for(admin, user, confirm or "", request.remote_addr or "unknown")
+    if result == "self":
+        raise ApiError("validation", "Turn your own two-step sign-in off with DELETE /me/mfa.", 422)
+    if result == "not_enabled":
+        raise ApiError("validation", f"'{user.username}' doesn't use two-step sign-in.", 422)
+    if result == "limited":
+        raise ApiError("rate_limited", "Too many tries. Wait a few minutes, then try again.", 429)
+    if result == "wrong_code":
+        raise ApiError("invalid_mfa_code", "That code didn't work. Enter the newest code from your authenticator app.", 403)
+    if result == "wrong_password":
+        raise ApiError("invalid_credentials", "That isn't your password.", 403)
+    return jsonify(_user_full(user))
+
+
 def _settings_payload():
     from routes.shopping import _store_settings
     store_name, store_url = _store_settings()
