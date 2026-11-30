@@ -249,11 +249,15 @@ def login_mfa():
     return render_template("auth/login_mfa.html")
 
 
-@auth_bp.route("/logout")
-@login_required
+@auth_bp.route("/logout", methods=["GET", "POST"])
 def logout():
-    logout_user()
-    flash("You're signed out. See you next time.", "success")
+    # POST only (the menu's form carries the CSRF token), so another site can't sign you out
+    # with a link or an <img>. An old bookmark's GET just goes home, still signed in.
+    if request.method != "POST":
+        return redirect(url_for("recipes.index"))
+    if current_user.is_authenticated:
+        logout_user()
+        flash("You're signed out. See you next time.", "success")
     return redirect(url_for("auth.login"))
 
 

@@ -63,7 +63,10 @@
                         {% if current_user.is_admin %}<a href="{{ url_for('admin.dashboard') }}">Admin</a>{% endif %}
                         <button type="button" class="menu-item" data-open-shortcuts>Keyboard shortcuts</button>
                         <hr>
-                        <a href="{{ url_for('auth.logout') }}">Log out</a>
+                        <form method="post" action="{{ url_for('auth.logout') }}" class="logout-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="menu-item">Log out</button>
+                        </form>
                     </div>
                 </details>
                 {% endif %}

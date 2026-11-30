@@ -210,15 +210,23 @@ def create_app():
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        # CSP: allow self, inline styles (needed for our CSS), and external images/fonts
+        # No page uses the camera, mic, location, payments or USB (photo import is a plain file input)
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        # CSP: fonts and scripts are all self-hosted. Inline scripts and styles are still needed
+        # (templates and the Extras pages use them). frame-ancestors is 'self', not 'none',
+        # because Extras and calculators frame the app's own pages.
         csp = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self'; "
             "img-src 'self' https: data:; "
             "frame-src 'self' https:; "
-            "connect-src 'self'"
+            "connect-src 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'self'; "
+            "object-src 'none'"
         )
         # A view may set a stricter policy of its own (uploads do); keep it
         response.headers.setdefault("Content-Security-Policy", csp)

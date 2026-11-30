@@ -55,8 +55,8 @@
   function tellSW(msg) {
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage(msg);
   }
-  document.querySelectorAll('a[href$="/logout"], a[href*="/logout?"]').forEach(function (a) {
-    a.addEventListener('click', function () { tellSW('clear-pages'); });
+  document.querySelectorAll('form.logout-form').forEach(function (f) {
+    f.addEventListener('submit', function () { tellSW('clear-pages'); });
   });
   if (/\/(login|setup|forgot-password)\/?$/.test(location.pathname)) tellSW('clear-pages');
 
