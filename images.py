@@ -8,6 +8,12 @@ from PIL import Image, UnidentifiedImageError
 MAX_DIMENSION = 1600   # main image long edge
 THUMB_DIMENSION = 480  # thumbnail long edge
 
+# Hard cap on decoded image size (F-10). Set on Pillow globally so anything
+# importing this module (ocr.py too) gets the same decompression-bomb limit.
+MAX_IMAGE_PIXELS = 40_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+MAX_GIF_FRAMES = 500   # animated GIFs are stored raw, so cap their length
+
 # Pillow format -> (extension, save kwargs)
 _FORMATS = {
     "JPEG": ("jpg", {"quality": 85, "optimize": True}),
@@ -34,10 +40,16 @@ def save_uploaded_image(file_storage, uploads_dir, prefix="recipe",
 
     try:
         img = Image.open(file_storage.stream)
+        # Header-only size check before anything decodes pixel data
+        width, height = img.size
+        if width * height > MAX_IMAGE_PIXELS:
+            return ""
         img.verify()  # cheap integrity check
         file_storage.stream.seek(0)
         img = Image.open(file_storage.stream)  # reopen after verify()
         img.load()
+    except Image.DecompressionBombError:  # not an OSError subclass
+        return ""
     except (UnidentifiedImageError, OSError, ValueError):
         return ""
 
@@ -48,7 +60,10 @@ def save_uploaded_image(file_storage, uploads_dir, prefix="recipe",
     filename = f"{prefix}_{uuid.uuid4().hex[:12]}.{ext}"
     filepath = os.path.join(uploads_dir, filename)
 
-    animated = fmt == "GIF" and getattr(img, "n_frames", 1) > 1
+    n_frames = getattr(img, "n_frames", 1) if fmt == "GIF" else 1
+    if n_frames > MAX_GIF_FRAMES:
+        return ""
+    animated = n_frames > 1
     try:
         if animated:
             # Re-encoding would lose animation; save raw bytes (already

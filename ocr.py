@@ -5,12 +5,17 @@ text is kept. Tesseract is installed in the Docker image; when it is missing
 (local dev without it) `ocr_available()` is False and the UI says so.
 """
 import io
+import math
 import shutil
 
 from PIL import Image, ImageOps, ImageStat
 
+# Importing images also sets Image.MAX_IMAGE_PIXELS to the shared cap
+from images import MAX_IMAGE_PIXELS as MAX_PIXELS
+
 MAX_IMAGES = 8
-MAX_PIXELS = 40_000_000
+TESSERACT_TIMEOUT = 45  # seconds; must stay under gunicorn's 60 s worker timeout
+_TOO_LARGE = "That image is too large to read; try a smaller screenshot."
 
 
 class OcrError(Exception):
@@ -32,9 +37,13 @@ def _prepare(img):
     img = ImageOps.exif_transpose(img)
     img = img.convert("L")
     # Small screenshots OCR badly: scale text up to a comfortable size
+    # but never past MAX_PIXELS (a very narrow, tall image would otherwise
+    # blow up to gigapixels).
     if img.width < 1400:
-        scale = 1600 / img.width
-        img = img.resize((int(img.width * scale), int(img.height * scale)), Image.LANCZOS)
+        scale = min(1600 / img.width,
+                    math.sqrt(MAX_PIXELS / (img.width * img.height)))
+        if scale > 1:
+            img = img.resize((int(img.width * scale), int(img.height * scale)), Image.LANCZOS)
     # Dark-mode screenshots (light text on dark) confuse it: invert them
     if ImageStat.Stat(img).mean[0] < 110:
         img = ImageOps.invert(img)
@@ -46,15 +55,22 @@ def image_to_text(data: bytes) -> str:
 
     try:
         img = Image.open(io.BytesIO(data))
+        # Header-only size check before any pixel data is decoded
+        if img.width * img.height > MAX_PIXELS:
+            raise OcrError(_TOO_LARGE)
         img.load()
+    except OcrError:
+        raise
+    except Image.DecompressionBombError:  # not an OSError subclass
+        raise OcrError(_TOO_LARGE)
     except Exception:
         raise OcrError("That file isn't a readable image.")
-    if img.width * img.height > MAX_PIXELS:
-        raise OcrError("That image is too large to read; try a smaller screenshot.")
     prepared = _prepare(img)
-    text = pytesseract.image_to_string(prepared, config="--oem 1 --psm 4", timeout=90)
+    text = pytesseract.image_to_string(prepared, config="--oem 1 --psm 4",
+                                       timeout=TESSERACT_TIMEOUT)
     if len(text.strip()) < 20:
-        text = pytesseract.image_to_string(prepared, config="--oem 1 --psm 6", timeout=90)
+        text = pytesseract.image_to_string(prepared, config="--oem 1 --psm 6",
+                                           timeout=TESSERACT_TIMEOUT)
     return text.strip()
 
 
