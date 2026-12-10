@@ -10,6 +10,6 @@ requests>=2.33.0,<3
 urllib3>=2.7.0,<3
 Werkzeug>=3.1.8,<4
 gunicorn>=23.0.0,<24
-pypdf>=6.21.1,<7
+pypdf>=7.3.0,<8
 Pillow>=13.0.0,<14
 pytesseract>=0.3.13,<0.4
