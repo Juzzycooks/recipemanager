@@ -31,8 +31,15 @@ services:
       # Extra host names/IPs allowed when PUBLIC_URL is set (comma-separated), e.g. for LAN access.
       # localhost and 127.0.0.1 are always allowed (the healthcheck uses them).
       # - ALLOWED_HOSTS=192.168.1.20,unraid.lan
-      # Set to 1 when serving over HTTPS (Secure cookies)
+      # Secure cookies (sent over HTTPS only). Unset, they follow PUBLIC_URL: on for https://.
+      # Set 0 if you also sign in over plain http on the LAN (ALLOWED_HOSTS).
       # - COOKIE_SECURE=1
+      # Pictures need a sign-in unless a shared page shows them. Set 0 to serve every picture to
+      # anyone, for iPhone app versions before 1.2.1, which fetch pictures without the token.
+      # - UPLOADS_REQUIRE_LOGIN=0
+      # One-time code for creating the first admin at /setup. Unset, a random one is printed in
+      # the log at startup and saved in /app/data/setup-code.txt.
+      # - SETUP_CODE=
       # PantryTracker legacy API key (/api/recipes). If unset, the app generates one in
       # /app/data/.api_key; an admin can view it at /api/key.
       # - PANTRY_API_KEY=

@@ -43,7 +43,7 @@ enum WidgetLoader {
         guard let link = meal.imageURL.flatMap(URL.init(string:)) else { return nil }
         let file = SnapshotStore.shared.imageFile(for: link)
         var data = file.flatMap { try? Data(contentsOf: $0) }
-        if data == nil, let fetched = await deadline(6, { try await URLSession.shared.data(from: link).0 }), UIImage(data: fetched) != nil {
+        if data == nil, let fetched = await deadline(6, { try await URLSession.shared.data(for: ImageRequest.make(link)).0 }), UIImage(data: fetched) != nil {
             data = fetched
             if let file {
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -28,6 +28,9 @@ _FORMATS = {
 # Names the app gives stored images (save_uploaded_image, the Mealie import and collection
 # covers), with an optional thumb_ twin. Backup restores accept nothing else.
 UPLOAD_NAME_RE = re.compile(r"^(thumb_)?(recipe|cook|logo|cover)_[0-9a-f]{12}\.(jpg|jpeg|png|webp|gif)\Z")
+# A recipe's own picture: the only stored name a user may put in Recipe.image_url. Naming a
+# logo, cover or cook photo there would let the trash purge delete someone else's file.
+RECIPE_IMAGE_RE = re.compile(r"^recipe_[0-9a-f]{12}\.(jpg|jpeg|png|webp|gif)\Z")
 
 # Extensions /admin/uploads will serve, and the Pillow formats each may hold
 IMAGE_EXTENSIONS = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "gif": "GIF"}
@@ -143,3 +146,38 @@ def delete_image(uploads_dir, filename):
                 os.remove(path)
             except OSError:
                 pass
+
+
+def image_in_use(filename):
+    """True if any recipe, collection cover, cook-log photo or the site logo names this file."""
+    from models import Collection, CookLog, Recipe, SiteSetting
+    if not filename:
+        return False
+    return bool(Recipe.query.filter_by(image_url=filename).first()
+                or Collection.query.filter_by(cover_image=filename).first()
+                or CookLog.query.filter_by(photo=filename).first()
+                or SiteSetting.query.filter_by(key="logo_file", value=filename).first())
+
+
+def is_public_upload(filename):
+    """True if pages anyone can open show this file: the site logo, the picture of a shared recipe,
+    and the cover and recipe pictures of a shared collection (recipes linked by category too).
+    Thumbnails follow their picture."""
+    from models import Collection, Recipe, SiteSetting
+    name = filename[len("thumb_"):] if filename.startswith("thumb_") else filename
+    if not name:
+        return False
+    if SiteSetting.query.filter_by(key="logo_file", value=name).first():
+        return True
+    shared = Collection.live().filter(Collection.share_token.isnot(None), Collection.share_token != "")
+    if shared.filter(Collection.cover_image == name).first():
+        return True
+    for recipe in Recipe.query.filter_by(image_url=name).all():
+        if recipe.share_token:
+            return True
+        collections = list(recipe.collections)
+        for category in recipe.categories:
+            collections.extend(category.linked_collections)
+        if any(c.share_token and c.deleted_at is None for c in collections):
+            return True
+    return False

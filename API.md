@@ -10,7 +10,7 @@ Code: `routes/api_v1.py`.
 - **Errors:** `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 401, `token_expired` 401, `invalid_credentials` 401/403, `mfa_required` 401, `invalid_mfa_code` 401/403, `mfa_enrolment_required` 403, `forbidden` 403, `not_found` 404, `validation` 422, `conflict` 409, `rate_limited` 429, plus `import_failed`, `no_caption`, `ocr_unavailable`, `restore_failed`, `setup_required`.
 - **Lists:** `{"items": [...]}`. Recipes add `page`, `per_page` (max 100), `total`, `pages`.
 - **Dates:** ISO 8601 UTC (`2026-10-01T09:30:00+00:00`); plan days are `YYYY-MM-DD`.
-- **Images:** `image_url` / `thumb_url` are a path on this server (`/admin/uploads/...`, no token needed) or an absolute `https://` link. Empty string means no picture (show a letter tile).
+- **Images:** `image_url` / `thumb_url` are a path on this server (`/admin/uploads/...`; send the same `Authorization: Bearer` header, except for pictures a shared page shows (the logo, shared recipes and shared collections), which load for anyone. Without it a private picture is `404`. Only send the token to this server, never to an absolute link) or an absolute `https://` link. Empty string means no picture (show a letter tile).
 - **Ingredients / instructions** are plain text with `# Heading` lines as section markers. Every recipe also carries `ingredient_sections` / `instruction_sections`: `[{heading|null, lines[]}]`.
 - **Deletes and unshares** return `204` with no body, except `DELETE /collections/{id}` (`200` with `{ok, restorable_until}`, see [Collections](#collections-your-own)) and `DELETE /recipes/{id}` (a restore token).
 - One shared recipe library; ratings are per user, favourites, cook history, collections and meal plan are per user. The shopping list is per user, or shared by a [household](#households). Only a recipe's owner or an admin can edit or delete it.
@@ -40,7 +40,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 |---|---|
 | `GET /site` | `{api_version, name, logo_url, setup_required, ocr_available, store}` |
 | `GET /units` | `{version, liquids[], solids[{name, grams_per_cup, us_cups}]}`, the ingredient table for converting cups and ounces (`static/unit-ingredients.json`) |
-| `POST /auth/setup` | `{username, password, email?, device_name?}` first admin only (409 after). Returns `{token, user}` |
+| `POST /auth/setup` | `{setup_code, username, password, email?, device_name?}` first admin only (409 after). `setup_code` is printed in the server log at startup and kept in `setup-code.txt` in the data folder (or set with the `SETUP_CODE` env var); wrong or missing: 403 `invalid_setup_code`. Returns `{token, user}` |
 | `POST /auth/login` | `{username, password, device_name?, otp?, recovery_code?}` returns `{token, user}`. See [Signing in](#signing-in-and-two-step-sign-in) for the error codes. Failed passwords and codes count toward the limiter shared with the web sign-in: 5 failures in 5 minutes from one IP (or for one username from one IP), or 20 for one username from all IPs in 15 minutes, then 429 `rate_limited` |
 | `POST /auth/forgot-password` | `{email}` always answers the same |
 | `GET /shared/recipes/{token}` | public recipe (no notes, ratings or comments; author only if the admin setting allows) |
@@ -67,7 +67,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 | `GET /recipes` | `q`, `ingredient`, `cat` (repeatable), `collection`, `favorites=1`, `sort` = `newest\|oldest\|title_az\|title_za`, `page`, `per_page` |
 | `GET /recipes/recent` | recently cooked, each with `cooked` ("3 days ago"); `limit` |
 | `GET /recipes/random` | `cat`, `favorites` |
-| `POST /recipes` | `title` (required), `description`, `ingredients`, `instructions`, `prep_time`, `cook_time`, `servings`, `source_url`, `notes`, `image_url`, `calories_per_serving` (whole number 0-20000; `null` or `""` clears it), `category_ids[]`, `image_file` (multipart) |
+| `POST /recipes` | `title` (required), `description`, `ingredients`, `instructions`, `prep_time`, `cook_time`, `servings`, `source_url`, `notes`, `image_url` (an http(s) link, or a `recipe_…` name from this server), `calories_per_serving` (whole number 0-20000; `null` or `""` clears it), `category_ids[]`, `image_file` (multipart) |
 | `GET /recipes/{id}` | full detail: sections, `nutrition` (estimate), `calories_per_serving`, `nutrition_facts` (see [Nutrition](#nutrition)), `my_rating`, `made_count`, `last_made`, `collections`, `comments`, `share_url`, `can_edit` |
 | `PATCH /recipes/{id}` | any subset of the create fields |
 | `DELETE /recipes/{id}` | returns `{restore_token, expires_in}` |
@@ -91,7 +91,7 @@ Any other `401` on an authenticated request (`unauthorized`: missing, invalid or
 | `POST /import/caption` | `{caption, title?}` pasted text or social caption |
 | `POST /import/photo` | multipart `photos` (in order), `photo_title?`, `use_as_cover?` (OCR) |
 | `POST /import/pdf` | one file in `pdf_files` returns a draft; several are saved directly |
-| `POST /import/urls` | `{urls: []}` (max 50) saved directly; `{imported[], failed[]}` |
+| `POST /import/urls` | `{urls: []}` (max 20) saved directly; `{imported[], failed[]}`. Links not started within 25 seconds come back in `failed` with code `not_tried` |
 | `POST /import/save` | the (edited) `draft` fields plus `source_url`, `image_name`, `use_image`, `source_nutrition` (pass back the preview's object, or null) and optional `calories_per_serving`; returns the recipe (201) |
 
 ### Nutrition

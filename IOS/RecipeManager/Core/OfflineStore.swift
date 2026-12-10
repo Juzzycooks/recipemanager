@@ -251,7 +251,7 @@ actor ImageStore {
         let path = file(for: url)
         var data = try? Data(contentsOf: path)
         if data == nil {
-            guard let (fetched, response) = try? await URLSession.shared.data(from: url),
+            guard let (fetched, response) = try? await URLSession.shared.data(for: ImageRequest.make(url)),
                   (response as? HTTPURLResponse)?.statusCode == 200, UIImage(data: fetched) != nil else { return nil }
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? fetched.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -265,7 +265,7 @@ actor ImageStore {
     /// Downloads to disk without decoding (used by the offline sync).
     func prefetch(_ url: URL) async {
         guard !has(url) else { return }
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
+        guard let (data, response) = try? await URLSession.shared.data(for: ImageRequest.make(url)),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: file(for: url), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

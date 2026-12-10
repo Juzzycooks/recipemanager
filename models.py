@@ -256,6 +256,16 @@ class LoginAttempt(db.Model):
                            default=lambda: datetime.now(timezone.utc))
 
 
+class KnownLogin(db.Model):
+    """A network (IP) that has signed in to an account successfully. Failures spread across the
+    internet can lock an account for a while, but not for someone at a place they've used before."""
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(80), index=True, nullable=False)  # as LoginAttempt: lower-case
+    ip = db.Column(db.String(64), nullable=False)
+    last_at = db.Column(db.DateTime, index=True, default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (db.UniqueConstraint("username", "ip", name="uq_known_login"),)
+
+
 class EmailSend(db.Model):
     """A recipe emailed by a user, kept for an hour for the per-user send limit (shared across workers)."""
     id = db.Column(db.Integer, primary_key=True)

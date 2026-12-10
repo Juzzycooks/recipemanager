@@ -36,7 +36,11 @@ def _is_public_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
-    return not (
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    # is_global also rules out ranges none of the flags below cover, such as 100.64.0.0/10
+    # (carrier-grade NAT, which Tailscale uses for its own network).
+    return ip.is_global and not (
         ip.is_private or ip.is_loopback or ip.is_link_local
         or ip.is_multicast or ip.is_reserved or ip.is_unspecified
     )

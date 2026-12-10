@@ -109,6 +109,11 @@ def create_app():
 
     app.config["SECRET_KEY"] = secret_key
     app.config["DATA_DIR"] = data_dir
+    app.config["SETUP_CODE"] = os.environ.get("SETUP_CODE", "").strip()
+    # Pictures in /admin/uploads need a sign-in unless a shared page shows them. Set 0 to serve every
+    # picture to anyone (iPhone app versions before 1.2.1 don't send their token with pictures).
+    app.config["UPLOADS_REQUIRE_LOGIN"] = os.environ.get("UPLOADS_REQUIRE_LOGIN", "1").strip().lower() \
+        not in ("0", "false", "no")
     app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{data_dir}/recipes.db"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
@@ -139,10 +144,20 @@ def create_app():
         app.config["TRUSTED_HOSTS"] = list(dict.fromkeys([public_host, "localhost", "127.0.0.1", *extra_hosts]))
     else:
         app.config["PUBLIC_URL"] = ""
+        app.logger.warning("PUBLIC_URL is not set: password-reset and share links are built from the "
+                           "request's Host header. Set PUBLIC_URL=https://your.domain when the site is public.")
+    if not trust_proxy:
+        app.logger.warning("TRUSTED_PROXY_IPS is not set: behind a reverse proxy every visitor shares the "
+                           "proxy's address, so the sign-in limit for one blocks everyone. Set it to the proxy's IP.")
 
     # ── Session security ──
-    # Set COOKIE_SECURE=1 when serving over HTTPS
-    cookie_secure = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes")
+    # COOKIE_SECURE=1 sends cookies over HTTPS only. Unset, it follows PUBLIC_URL: on for an
+    # https:// address, off otherwise. COOKIE_SECURE=0 turns it off (e.g. also used over plain LAN http).
+    cookie_env = os.environ.get("COOKIE_SECURE", "").strip().lower()
+    if cookie_env:
+        cookie_secure = cookie_env in ("1", "true", "yes")
+    else:
+        cookie_secure = app.config["PUBLIC_URL"].startswith("https://")
     app.config["SESSION_COOKIE_SECURE"] = cookie_secure
     app.config["REMEMBER_COOKIE_SECURE"] = cookie_secure
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -230,6 +245,10 @@ def create_app():
         )
         # A view may set a stricter policy of its own (uploads do); keep it
         response.headers.setdefault("Content-Security-Policy", csp)
+        # HSTS: browsers only honour it on an HTTPS response, so it is harmless on LAN http.
+        # No includeSubDomains: other names under the same domain may not have certificates.
+        if request.is_secure or app.config["PUBLIC_URL"].startswith("https://"):
+            response.headers.setdefault("Strict-Transport-Security", "max-age=15552000")
         return response
 
     _COMPRESSIBLE = ("text/html", "text/css", "text/plain", "application/javascript",
@@ -262,6 +281,10 @@ def create_app():
         migrate(f"{data_dir}/recipes.db")
         # Then create any remaining new tables
         db.create_all()
+        if User.query.count() == 0:
+            from routes.auth import setup_code
+            app.logger.warning("No accounts yet. Open /setup and enter this setup code to create the "
+                               "admin: %s (also in setup-code.txt in the data folder)", setup_code())
 
     @app.context_processor
     def inject_settings():

@@ -52,6 +52,18 @@ def clean_image_ref(value):
     return clean_http_url(value)
 
 
+def clean_recipe_image(value):
+    """A picture a user may give a recipe: an http(s) link or the name of a stored recipe
+    picture (recipe_<hex>.jpg); else "". Stricter than clean_image_ref."""
+    from images import RECIPE_IMAGE_RE
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if RECIPE_IMAGE_RE.match(value):
+        return value
+    return clean_http_url(value)[:500]
+
+
 def parse_public_url(value):
     """'https://recipes.example.com/' -> ('https', 'recipes.example.com', 'https://recipes.example.com').
     Raises ValueError if it isn't an http(s) origin."""

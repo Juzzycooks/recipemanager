@@ -143,3 +143,32 @@ private extension RecipeDetail {
         self = try! APIClient.decoder.decode(RecipeDetail.self, from: JSONSerialization.data(withJSONObject: data))
     }
 }
+
+/// Pictures on the signed-in server carry the token (the server keeps unshared pictures for signed-in people);
+/// pictures anywhere else never do.
+struct ImageRequestTests {
+    private let saved = Credentials(server: "https://recipes.example.com", token: "rm_secret")
+
+    private func auth(_ link: String, _ credentials: Credentials?) -> String? {
+        ImageRequest.make(URL(string: link)!, credentials: credentials).value(forHTTPHeaderField: "Authorization")
+    }
+
+    @Test func ownServerGetsTheToken() {
+        #expect(auth("https://recipes.example.com/admin/uploads/recipe_abcabcabcabc.jpg", saved) == "Bearer rm_secret")
+        #expect(auth("https://RECIPES.example.com:443/admin/uploads/x.jpg", saved) == "Bearer rm_secret")
+    }
+
+    @Test func otherSitesNeverDo() {
+        #expect(auth("https://cdn.example.org/pic.jpg", saved) == nil)
+        #expect(auth("http://recipes.example.com/admin/uploads/x.jpg", saved) == nil)        // downgraded scheme
+        #expect(auth("https://recipes.example.com:8443/admin/uploads/x.jpg", saved) == nil)  // another port
+        #expect(auth("https://recipes.example.com.evil.net/x.jpg", saved) == nil)
+        #expect(auth("https://recipes.example.com/admin/uploads/x.jpg", nil) == nil)          // signed out
+    }
+
+    @Test func lanServerWithPort() {
+        let lan = Credentials(server: "http://192.168.1.20:5000", token: "rm_lan")
+        #expect(auth("http://192.168.1.20:5000/admin/uploads/x.jpg", lan) == "Bearer rm_lan")
+        #expect(auth("http://192.168.1.20/admin/uploads/x.jpg", lan) == nil)
+    }
+}

@@ -39,3 +39,30 @@ enum CredentialStore {
          kSecAttrAccount as String: "credentials"]
     }
 }
+
+/// Requests for pictures. The server only hands a picture that no shared page shows to someone signed in, so a
+/// picture on the signed-in server carries the API token, as API calls do. Links to any other site never get it.
+enum ImageRequest {
+    static func make(_ url: URL, credentials: Credentials? = CredentialStore.read()) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        if let credentials, let server = URL(string: credentials.server), sameOrigin(url, server) {
+            request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    /// Same scheme, host and port (a missing port counts as the scheme's default).
+    static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        guard let schemeA = a.scheme?.lowercased(), let hostA = a.host?.lowercased(), !hostA.isEmpty else { return false }
+        return schemeA == b.scheme?.lowercased() && hostA == b.host?.lowercased() && port(a) == port(b)
+    }
+
+    private static func port(_ url: URL) -> Int? {
+        if let port = url.port { return port }
+        switch url.scheme?.lowercased() {
+        case "https": return 443
+        case "http": return 80
+        default: return nil
+        }
+    }
+}

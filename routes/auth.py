@@ -1,4 +1,6 @@
 import hashlib
+import hmac
+import os
 import re
 import secrets
 import time
@@ -7,7 +9,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, render_template, redirect, url_for, flash, request, session, current_app, make_response
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import check_password_hash, generate_password_hash
-from models import db, User, LoginAttempt, PasswordResetToken, SiteSetting, revoke_all_access
+from models import db, User, LoginAttempt, KnownLogin, PasswordResetToken, SiteSetting, revoke_all_access
 import households
 import mfa
 from links import external_url
@@ -18,11 +20,14 @@ auth_bp = Blueprint("auth", __name__)
 # - per IP, and per (username, IP): _MAX_ATTEMPTS in _WINDOW. Keying the username limit on the IP
 #   means someone guessing elsewhere can't lock a real user out of their own network.
 # - per username from every IP: _USER_MAX_ATTEMPTS in _USER_WINDOW, to slow guessing spread over
-#   many addresses. No sleeping: gunicorn workers are synchronous.
+#   many addresses. An IP that has signed in to that account before (KnownLogin, _KNOWN_FOR) is
+#   exempt from this one, so guessing elsewhere can't lock the owner out at home.
+#   No sleeping: gunicorn workers are synchronous.
 _MAX_ATTEMPTS = 5
 _WINDOW = timedelta(minutes=5)
 _USER_MAX_ATTEMPTS = 20
 _USER_WINDOW = timedelta(minutes=15)
+_KNOWN_FOR = timedelta(days=90)
 _RESET_TOKEN_TTL = timedelta(hours=1)
 _MFA_PENDING_TTL = 5 * 60   # seconds between a correct password and the code
 _MFA_SETUP_TTL = 15 * 60    # seconds to scan the QR code and confirm it
@@ -75,9 +80,23 @@ def _is_rate_limited(ip: str, username: str = "") -> bool:
             return True
         overall = LoginAttempt.query.filter(LoginAttempt.username == name,
                                             LoginAttempt.created_at >= now - _USER_WINDOW).count()
-        if overall >= _USER_MAX_ATTEMPTS:
+        if overall >= _USER_MAX_ATTEMPTS and not _is_known_login(ip, name):
             return True
     return False
+
+
+def _is_known_login(ip: str, name: str) -> bool:
+    return KnownLogin.query.filter(KnownLogin.username == name, KnownLogin.ip == ip,
+                                   KnownLogin.last_at >= _now() - _KNOWN_FOR).first() is not None
+
+
+def _remember_login(ip: str, name: str):
+    KnownLogin.query.filter(KnownLogin.last_at < _now() - _KNOWN_FOR).delete(synchronize_session=False)
+    row = KnownLogin.query.filter_by(username=name, ip=ip).first()
+    if row is None:
+        db.session.add(KnownLogin(username=name, ip=ip))
+    else:
+        row.last_at = _now()
 
 
 def _record_attempt(ip: str, username: str = ""):
@@ -86,13 +105,15 @@ def _record_attempt(ip: str, username: str = ""):
 
 
 def _clear_attempts(ip: str, username: str = ""):
-    """After a successful sign-in, forget that (username, IP) pair's failures, and nothing else.
+    """After a successful sign-in, forget that (username, IP) pair's failures, and nothing else, and
+    remember the IP as one this account signs in from.
     Clearing the whole IP would let someone with any account reset their counter between guesses at
     another account; clearing the username everywhere would wipe the evidence of guessing elsewhere."""
     name = _attempt_name(username)
     if not name:
         return
     LoginAttempt.query.filter(LoginAttempt.ip == ip, LoginAttempt.username == name).delete()
+    _remember_login(ip, name)
     db.session.commit()
 
 
@@ -116,11 +137,15 @@ def recheck_password(user, password: str, ip: str) -> str:
 
 
 def _is_safe_redirect(target: str) -> bool:
-    """Only allow redirects to relative paths on the same host."""
-    if not target:
+    """Only allow redirects to a path on this site: "/something", never "//host" or "/\\host".
+    Browsers treat a backslash as a slash and drop tabs and newlines, so any of those, or other
+    control characters, are refused outright."""
+    if not target or not target.startswith("/") or target.startswith("//"):
+        return False
+    if "\\" in target or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in target):
         return False
     parsed = urlparse(target)
-    return parsed.scheme == "" and parsed.netloc == "" and not target.startswith("//")
+    return parsed.scheme == "" and parsed.netloc == ""
 
 
 def _validate_password(password: str) -> str | None:
@@ -132,12 +157,64 @@ def _validate_password(password: str) -> str | None:
     return None
 
 
+_SETUP_CODE_FILE = "setup-code.txt"
+
+
+def _setup_code_path() -> str:
+    data_dir = current_app.config.get("DATA_DIR", os.environ.get("DATA_DIR", "/app/data"))
+    return os.path.join(data_dir, _SETUP_CODE_FILE)
+
+
+def setup_code() -> str:
+    """The one-time code first-run setup asks for, so a stranger who finds a fresh install can't
+    claim it. SETUP_CODE if that's set, else a random code kept in DATA_DIR/setup-code.txt (made
+    on first use and shared by every worker) and written to the log at startup."""
+    configured = (current_app.config.get("SETUP_CODE") or "").strip()
+    if configured:
+        return configured
+    path = _setup_code_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            code = f.read().strip()
+        if code:
+            return code
+    except OSError:
+        pass
+    code = "-".join(secrets.token_hex(3) for _ in range(4))
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(code + "\n")
+    except FileExistsError:  # another worker made it first: use theirs
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    return code
+
+
+def check_setup_code(given) -> bool:
+    expected = setup_code()
+    return bool(expected) and hmac.compare_digest((given or "").strip().lower().encode(),
+                                                  expected.lower().encode())
+
+
+def forget_setup_code():
+    """Setup is done: the code is no use to anyone now."""
+    try:
+        os.remove(_setup_code_path())
+    except OSError:
+        pass
+
+
 @auth_bp.route("/setup", methods=["GET", "POST"])
 def setup():
-    """Initial admin setup — only works when no users exist."""
+    """Initial admin setup — only works when no users exist, and needs the setup code."""
     if User.query.count() > 0:
         return redirect(url_for("auth.login"))
     if request.method == "POST":
+        if not check_setup_code(request.form.get("setup_code")):
+            flash("That setup code isn't right. Find it in the server log, or in setup-code.txt "
+                  "in the data folder.", "error")
+            return redirect(url_for("auth.setup"))
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         confirm = request.form.get("confirm", "")
@@ -159,6 +236,7 @@ def setup():
         user.set_password(password)
         db.session.add(user)
         db.session.commit()
+        forget_setup_code()
         login_user(user)
         session.permanent = True
         flash("Admin account created. Welcome!", "success")

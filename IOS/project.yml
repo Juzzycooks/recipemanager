@@ -10,8 +10,8 @@ settings:
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
     STRING_CATALOG_GENERATE_SYMBOLS: YES
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "1.2.1"
+    CURRENT_PROJECT_VERSION: "17"
     CODE_SIGN_STYLE: Automatic
     # DEVELOPMENT_TEAM is set per target below (app, ShareExtension, TimerWidget); the test bundle has none.
     TARGETED_DEVICE_FAMILY: "1,2"               # iPhone and iPad (regular width gets its own layouts; see Theme/Layout.swift, ReadableWidth)

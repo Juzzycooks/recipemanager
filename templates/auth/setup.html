@@ -8,8 +8,13 @@
         <p class="auth-subtitle">Create the admin account to get started</p>
         <form method="POST">
             <div class="form-group">
+                <label for="setup_code">Setup code</label>
+                <input type="text" id="setup_code" name="setup_code" required autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
+                <div class="form-hint">Printed in the server log when Spoonmate starts, and saved in setup-code.txt in the data folder</div>
+            </div>
+            <div class="form-group">
                 <label for="username">Username</label>
-                <input type="text" id="username" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+                <input type="text" id="username" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false">
             </div>
             <div class="form-group">
                 <label for="email">Email</label>

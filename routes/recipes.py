@@ -8,12 +8,12 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, redirect, url_for, flash, request, make_response, jsonify, current_app
 from flask_login import login_required, current_user
 from models import db, User, Recipe, Category, Favorite, Rating, Comment, CookLog, Collection, EmailSend
-from links import clean_http_url
+from links import clean_http_url, clean_recipe_image
 from scraper import scrape_recipe, parse_pdf_recipe, _parse_caption_into_recipe
 from recipe_text import parse_recipe_text
 from ocr import images_to_text, ocr_available, OcrError
 from security import FetchError, safe_get
-from images import save_uploaded_image, delete_image
+from images import save_uploaded_image, delete_image, RECIPE_IMAGE_RE, image_in_use
 from nutrition import facts_for, parse_calories, source_nutrition_json, yield_singular
 
 recipes_bp = Blueprint("recipes", __name__)
@@ -132,9 +132,10 @@ def _purge_trash():
             os.remove(path)
         except OSError:
             continue
-        if image and not image.startswith(("http://", "https://", "//", "/")):
-            if not Recipe.query.filter_by(image_url=image).first():
-                delete_image(os.path.join(_data_dir(), "uploads"), image)
+        # Only a recipe picture nothing else uses: never a logo, cover or cook photo, even if an
+        # older version let someone type that name into the recipe.
+        if image and RECIPE_IMAGE_RE.match(image) and not image_in_use(image):
+            delete_image(os.path.join(_data_dir(), "uploads"), image)
 
 
 @recipes_bp.route("/")
@@ -270,13 +271,19 @@ def _form_source_url(current=""):
     return url[:500]
 
 
+# Bulk link imports run inside one request: cap the links and stop starting new ones after
+# BULK_IMPORT_SECONDS, so a request finishes before gunicorn's 60 s worker timeout.
+BULK_IMPORT_MAX = 20
+BULK_IMPORT_SECONDS = 25
+
+
 @recipes_bp.route("/recipe/add", methods=["GET", "POST"])
 @login_required
 def add():
     categories = Category.query.order_by(Category.name).all()
     if request.method == "POST":
         # Handle image: upload takes priority over URL
-        image_url = request.form.get("image_url", "").strip()
+        image_url = clean_recipe_image(request.form.get("image_url", ""))
         if "image_file" in request.files:
             uploaded = _save_uploaded_image(request.files["image_file"])
             if uploaded:
@@ -328,7 +335,7 @@ def edit(recipe_id):
         # Handle image: upload takes priority over URL. An empty URL field keeps the current
         # picture (uploaded pictures never show in that field); only "Remove picture" clears it.
         uploaded = _save_uploaded_image(request.files["image_file"]) if "image_file" in request.files else None
-        pasted = request.form.get("image_url", "").strip()
+        pasted = clean_recipe_image(request.form.get("image_url", ""))
         if uploaded:
             recipe.image_url = uploaded
         elif request.form.get("remove_image"):
@@ -581,6 +588,9 @@ def import_url():
         if not urls:
             flash("Paste at least one recipe link to import.", "error")
             return redirect(url_for("recipes.import_url"))
+        if len(urls) > BULK_IMPORT_MAX:
+            flash(f"Paste {BULK_IMPORT_MAX} links or fewer at a time.", "error")
+            return redirect(url_for("recipes.import_url"))
 
         if len(urls) == 1:
             url = urls[0]
@@ -607,7 +617,13 @@ def import_url():
         failed = 0
         first_error = ""
         no_caption = []
+        not_tried = 0
+        deadline = time.monotonic() + BULK_IMPORT_SECONDS
         for url in urls:
+            if time.monotonic() > deadline:
+                # Stop well before the worker timeout; the rest can be pasted again
+                not_tried += 1
+                continue
             try:
                 data = scrape_recipe(url)
                 if data.get("source_type") == "social" and not data.get("caption_found"):
@@ -659,6 +675,8 @@ def import_url():
             msg += f" {failed} failed."
             if first_error:
                 msg += f" ({first_error})"
+        if not_tried:
+            msg += f" {not_tried} weren't tried because the import ran out of time. Paste those again."
         flash(msg, "success" if imported else "error")
         return redirect(url_for("recipes.index"))
 
@@ -803,8 +821,7 @@ def import_save():
     raw_text = form.get("raw_text", "")
     data["source_nutrition"] = form.get("source_nutrition", "")
     # Only accept an image we could have produced: an uploads filename or an http(s) link
-    if image_name and not (image_name.startswith(("http://", "https://")) or re.fullmatch(r"[\w.\-]+", image_name)):
-        image_name = ""
+    image_name = clean_recipe_image(image_name)
     use_image = bool(form.get("use_image")) if image_name else False
 
     if not data["title"]:

@@ -1,6 +1,6 @@
 import secrets
 from functools import wraps
-from flask import Blueprint, render_template, redirect, url_for, flash, request
+from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
 from flask_login import login_required, current_user, login_user
 from models import db, User, Category, Recipe, Calculator, SiteSetting, revoke_all_access
 from links import clean_http_url, clean_image_ref
@@ -493,23 +493,48 @@ def settings():
                            site_name=site_name.value if site_name else "")
 
 
-# Uploaded files are public and same-origin, so they must never render as a page: images only,
-# no MIME sniffing, and a CSP that sandboxes anything opened directly.
+# Uploaded files are same-origin, so they must never render as a page: images only, no MIME
+# sniffing, and a CSP that sandboxes anything opened directly.
 UPLOAD_CSP = "default-src 'none'; img-src 'self'; sandbox"
+
+
+def _may_see_upload(filename):
+    """Signed in (browser session or API token), or a file that public pages show. With
+    UPLOADS_REQUIRE_LOGIN=0 every file is public, as before (for iPhone app versions before 1.2.1,
+    which fetch pictures without the token)."""
+    from images import is_public_upload
+    from routes.api_v1 import bearer_user
+    if not current_app.config.get("UPLOADS_REQUIRE_LOGIN", True):
+        return "public"
+    if is_public_upload(filename):
+        return "public"
+    if current_user.is_authenticated or bearer_user() is not None:
+        return "private"
+    return None
 
 
 @admin_bp.route("/uploads/<filename>")
 def uploaded_file(filename):
-    """Serve uploaded images (nothing else: an .html or .svg here would be stored XSS)."""
-    from flask import send_from_directory, current_app, abort
+    """Serve uploaded images (nothing else: an .html or .svg here would be stored XSS) to someone
+    signed in, or to anyone when a shared page shows them. Others get 404 (not 401), so the
+    response doesn't say whether a name exists."""
+    from flask import send_from_directory, abort
     from images import IMAGE_EXTENSIONS
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in IMAGE_EXTENSIONS or filename.startswith("."):
+        abort(404)
+    access = _may_see_upload(filename)
+    if access is None:
         abort(404)
     data_dir = current_app.config.get("DATA_DIR", os.environ.get("DATA_DIR", "/app/data"))
     uploads_dir = os.path.join(data_dir, "uploads")
     # Filenames are random per upload (never reused), so they are safe to cache long-term
     resp = send_from_directory(uploads_dir, filename, max_age=60 * 60 * 24 * 30)
+    if access == "private":
+        # Only the signed-in browser may keep it, never a shared cache such as a proxy
+        resp.cache_control.public = False
+        resp.cache_control.private = True
+        resp.vary.update(("Cookie", "Authorization"))
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Content-Security-Policy"] = UPLOAD_CSP
     return resp

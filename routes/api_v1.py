@@ -8,6 +8,7 @@ import hashlib
 import io
 import re
 import secrets
+import time
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
@@ -21,7 +22,7 @@ from models import (
     ApiToken, Calculator, Category, Collection, Comment, CookLog, ExtraShare, Favorite,
     MealPlan, Rating, Recipe, ShoppingListItem, SiteSetting, User, db, revoke_all_access,
 )
-from links import clean_http_url, external_url
+from links import clean_http_url, clean_recipe_image, external_url
 from units import unit_ingredients
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
@@ -29,7 +30,6 @@ api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 MAX_PER_PAGE = 100
 MAX_PICKED_ITEMS = 200
 MAX_ITEM_LEN = 300
-MAX_BULK_URLS = 50
 MAX_PLAN_DAYS = 92
 TOKEN_TOUCH_INTERVAL = timedelta(hours=1)
 TOKEN_IDLE_LIFETIME = timedelta(days=90)  # sliding: a token unused for this long expires
@@ -85,6 +85,20 @@ def _aware(dt):
 
 def _iso(dt):
     return _aware(dt).isoformat() if dt else None
+
+
+def bearer_user():
+    """The user behind a valid, unexpired "Authorization: Bearer" token on this request, or None.
+    Doesn't record use or raise: for routes outside the API that also take a token (pictures)."""
+    header = request.headers.get("Authorization", "")
+    if header[:7].lower() != "bearer ":
+        return None
+    token = ApiToken.query.filter_by(token_hash=_hash(header[7:].strip())).first()
+    if token is None:
+        return None
+    if _now() - (_aware(token.last_used_at) or _aware(token.created_at) or _now()) > TOKEN_IDLE_LIFETIME:
+        return None
+    return token.user
 
 
 def api_auth(admin=False):
@@ -342,11 +356,14 @@ def _issue_token(user, name):
 
 @api_v1_bp.route("/auth/setup", methods=["POST"])
 def setup():
-    """Create the first (admin) account. Only works while no users exist."""
-    from routes.auth import _validate_password, is_valid_email
+    """Create the first (admin) account. Only works while no users exist, with the setup code."""
+    from routes.auth import _validate_password, check_setup_code, forget_setup_code, is_valid_email
     if User.query.count() > 0:
         raise ApiError("conflict", "Setup is already done.", 409)
     b = Body()
+    if not check_setup_code(b.text("setup_code")):
+        raise ApiError("invalid_setup_code", "That setup code isn't right. Find it in the server log, "
+                       "or in setup-code.txt in the data folder.", 403)
     username, password, email = b.text("username"), b.get("password") or "", b.text("email")
     if not username or not password:
         raise ApiError("validation", "Enter a username and a password.", 422)
@@ -359,6 +376,7 @@ def setup():
     user.set_password(password)
     db.session.add(user)
     db.session.commit()
+    forget_setup_code()
     return jsonify(token=_issue_token(user, b.text("device_name")), user=_user_full(user)), 201
 
 
@@ -685,7 +703,6 @@ def get_recipe(recipe_id):
 _TEXT_FIELDS = ("title", "description", "ingredients", "instructions", "prep_time", "cook_time",
                 "servings", "source_url", "notes")
 _FIELD_LIMITS = {"title": 200, "prep_time": 50, "cook_time": 50, "servings": 50, "source_url": 500}
-_IMAGE_NAME_RE = re.compile(r"^[\w.\-]+$")
 
 
 def _store_image(file):
@@ -730,8 +747,12 @@ def _apply_recipe_fields(recipe, b):
         recipe.image_url = _store_image(upload)
     elif b.has("image_url"):
         url = b.text("image_url")
-        if url and not (url.lower().startswith(("http://", "https://")) or _IMAGE_NAME_RE.match(url)):
-            raise ApiError("validation", "image_url must be an http(s) link or empty.", 422)
+        # Sending back the picture the recipe already has is always fine (older stored names too);
+        # anything else must be an http(s) link or one of our recipe pictures.
+        if url and url != recipe.image_url:
+            url = clean_recipe_image(url)
+            if not url:
+                raise ApiError("validation", "image_url must be an http(s) link or empty.", 422)
         recipe.image_url = url[:500]
     if b.has("calories_per_serving"):
         recipe.calories_per_serving = _calories_field(b)
@@ -1159,10 +1180,15 @@ def import_urls():
     urls = [str(u).strip() for u in Body().list("urls") if str(u).strip()]
     if not urls:
         raise ApiError("validation", "Send at least one link in `urls`.", 422)
-    if len(urls) > MAX_BULK_URLS:
-        raise ApiError("validation", f"Send {MAX_BULK_URLS} links or fewer at a time.", 422)
+    from routes.recipes import BULK_IMPORT_MAX, BULK_IMPORT_SECONDS
+    if len(urls) > BULK_IMPORT_MAX:
+        raise ApiError("validation", f"Send {BULK_IMPORT_MAX} links or fewer at a time.", 422)
     imported, failed = [], []
+    deadline = time.monotonic() + BULK_IMPORT_SECONDS
     for url in urls:
+        if time.monotonic() > deadline:
+            failed.append({"url": url, "code": "not_tried", "message": "Ran out of time. Send this link again."})
+            continue
         if not url.lower().startswith(("http://", "https://")):
             failed.append({"url": url, "code": "validation", "message": "Not a web link."})
             continue
@@ -1277,8 +1303,7 @@ def import_save():
     if not data["title"]:
         raise ApiError("validation", "Give the recipe a title before saving.", 422)
     image_name = b.text("image_name")
-    if image_name and not (image_name.startswith(("http://", "https://")) or _IMAGE_NAME_RE.match(image_name)):
-        image_name = ""
+    image_name = clean_recipe_image(image_name)
     recipe = Recipe(title=data["title"][:200], description=data["description"], ingredients=data["ingredients"],
                     instructions=data["instructions"], notes=data["notes"], servings=data["servings"][:50],
                     prep_time=data["prep_time"][:50], cook_time=data["cook_time"][:50],
