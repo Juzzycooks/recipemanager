@@ -46,6 +46,12 @@
 
   <Config Name="Public URL" Target="PUBLIC_URL" Default="" Mode="" Description="Public address, e.g. https://recipes.example.com. Emailed and shared links use it; other host names get a 400 (add LAN names in ALLOWED_HOSTS)." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
+  <Config Name="Allowed Hosts" Target="ALLOWED_HOSTS" Default="" Mode="" Description="Extra host names or IPs that may reach the app when Public URL is set, comma-separated (e.g. 192.168.1.20,unraid.lan). localhost and 127.0.0.1 are always allowed." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Pictures Require Sign-in" Target="UPLOADS_REQUIRE_LOGIN" Default="" Mode="" Description="Pictures need a sign-in unless a shared page shows them. Set to 0 to serve every picture to anyone, for iPhone app versions before 1.2.1." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Setup Code" Target="SETUP_CODE" Default="" Mode="" Description="One-time code for creating the first admin at /setup. Leave blank and a random one is printed in the container log at startup and saved in setup-code.txt in the data folder." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
   <Config Name="Trusted Proxy (deprecated)" Target="TRUSTED_PROXY" Default="" Mode="" Description="Deprecated: 1 trusts forwarded headers from any client. Use Trusted Proxy IPs instead." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Secure Cookies" Target="COOKIE_SECURE" Default="" Mode="" Description="Set to 1 when serving over HTTPS to mark session cookies Secure." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
